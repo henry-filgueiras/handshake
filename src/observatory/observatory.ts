@@ -493,6 +493,7 @@ export class Observatory {
         <tr><td>detection threshold</td><td>${f2(snap.threshold)}</td></tr>
         <tr><td>attention centre (site)</td><td>${f2(snap.attention)}</td></tr>
         <tr><td>stamina</td><td>${f2(snap.stamina)}</td></tr>
+        <tr><td>worth of calling out (recent)</td><td>${f2(snap.callValue)}</td></tr>
         <tr><td>accompaniment offset (sites)</td><td>${snap.accompanyOffset ?? '—'}</td></tr>
       </tbody></table>
       <h4>Likelihoods used (fixed parameters)</h4>

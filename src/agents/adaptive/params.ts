@@ -181,7 +181,15 @@ export const INITIATIVE = {
   /** Silence must last about this long before boredom outweighs waiting. */
   boredomOnsetSeconds: 5,
   boredomSlopeSeconds: 1.5,
-  /** valueFactor = clamp(valueFloor + valueGain · best learned value in `silence`). */
+  /**
+   * How worthwhile calling out has recently been: a running average of the
+   * reward of self-started phrases. Unanswered calls lower it, so the organism
+   * calls less; it drifts back toward its initial value over minutes.
+   */
+  callValueInitial: 0.5,
+  callValueLearningRate: 0.3,
+  callValueRelaxHalfLife: 36000,
+  /** valueFactor = clamp(valueFloor + valueGain · callValue, valueFloor, 1). */
   valueFloor: 0.15,
   valueGain: 1.6,
   /** Under a dominant `absent` belief, calls are sparser and softer (self-rehearsal). */

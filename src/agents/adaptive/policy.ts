@@ -113,15 +113,6 @@ export class Policy {
       }
     }
   }
-
-  bestValue(context: ContextName): number {
-    let best = 0;
-    for (const s of STRATEGY_NAMES) {
-      const v = this.q[context][s];
-      if (s !== 'rest' && !Number.isNaN(v) && v > best) best = v;
-    }
-    return best;
-  }
 }
 
 /** Reward for a reply of a given surprise: an inverted-U around the preferred amount of novelty. */

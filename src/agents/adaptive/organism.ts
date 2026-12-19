@@ -116,6 +116,7 @@ export class AdaptiveOrganism implements Counterpart {
   private beat: number = MOTOR.defaultBeat;
   private loudness = 0.45;
   private accompanyIndex = 0;
+  private callValue: number = INITIATIVE.callValueInitial;
 
   private open: OpenPhrase | null = null;
   private plan: Plan | null = null;
@@ -376,6 +377,7 @@ export class AdaptiveOrganism implements Counterpart {
     let reward = replyReward(surprise);
     if (a.overlapped && a.actingFrame !== 'together') reward *= POLICY.overlapPenalty;
     const { before, after } = this.policy.learn(a.context, a.strategy, reward);
+    if (a.context === 'silence') this.callValue += INITIATIVE.callValueLearningRate * (reward - this.callValue);
 
     const latency = (a.replyStart as Tick) - a.ownEndTick;
     let latencyZ: number | null = null;
@@ -429,6 +431,7 @@ export class AdaptiveOrganism implements Counterpart {
     const a = this.awaiting;
     if (!a || a.replyStart !== null || this.plan || this.open || tick <= a.windowClose) return;
     const { before, after } = this.policy.learn(a.context, a.strategy, 0);
+    if (a.context === 'silence') this.callValue += INITIATIVE.callValueLearningRate * (0 - this.callValue);
     this.traces.push(this.frames.update('silence'));
     const conventionNotes: string[] = [];
     this.learnAnswer(a, 0, tick, conventionNotes);
@@ -663,7 +666,7 @@ export class AdaptiveOrganism implements Counterpart {
     const boredom =
       1 / (1 + Math.exp(-(silenceSeconds - INITIATIVE.boredomOnsetSeconds) / INITIATIVE.boredomSlopeSeconds));
     const valueFactor = clamp(
-      INITIATIVE.valueFloor + INITIATIVE.valueGain * this.policy.bestValue('silence'),
+      INITIATIVE.valueFloor + INITIATIVE.valueGain * this.callValue,
       INITIATIVE.valueFloor,
       1,
     );
@@ -684,6 +687,8 @@ export class AdaptiveOrganism implements Counterpart {
     if (tick % TICK_HZ === 0 && tick > 0) {
       this.memory.decay(TICK_HZ);
       this.policy.relax(TICK_HZ);
+      const keep = Math.pow(0.5, TICK_HZ / INITIATIVE.callValueRelaxHalfLife);
+      this.callValue = INITIATIVE.callValueInitial + (this.callValue - INITIATIVE.callValueInitial) * keep;
     }
     if (tick % STATE_TRACE_EVERY_TICKS === 0) {
       this.traces.push({
@@ -723,6 +728,7 @@ export class AdaptiveOrganism implements Counterpart {
       habit: { ...this.policy.habit },
       awaiting: this.awaiting ? { ...this.awaiting, ownShape: undefined } : null,
       accompanyOffset: ACCOMPANY.offsets[this.accompanyIndex % ACCOMPANY.offsets.length] as number,
+      callValue: this.callValue,
     };
   }
 }
@@ -744,4 +750,5 @@ export interface AdaptiveSnapshot {
   habit: Record<StrategyName, number>;
   awaiting: unknown;
   accompanyOffset: number;
+  callValue: number;
 }

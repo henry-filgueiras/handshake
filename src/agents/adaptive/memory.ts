@@ -172,8 +172,9 @@ export class MotifMemory {
       conv = { direction, cue, response, strength: 0, value: reward, count: 0, lastTick: tick };
       this.conventions.push(conv);
       if (this.conventions.length > MEMORY.conventionCapacity) {
-        const weakest = this.conventions.reduce((a, b) => (a.strength <= b.strength ? a : b));
-        if (weakest !== conv) this.conventions = this.conventions.filter((c) => c !== weakest);
+        const fresh = conv;
+        const weakest = this.conventions.filter((c) => c !== fresh).reduce((a, b) => (a.strength <= b.strength ? a : b));
+        this.conventions = this.conventions.filter((c) => c !== weakest);
       }
     }
     conv.strength += 1;
