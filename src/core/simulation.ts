@@ -207,6 +207,11 @@ export class Simulation {
     });
   }
 
+  /** Touch ids currently pressed (needed to let go of them when a recording is branched). */
+  heldTouches(): number[] {
+    return [...this.touchSites.keys()];
+  }
+
   /** Run until `tick` (exclusive) without presentation. */
   runTo(tick: Tick): void {
     while (this.currentTick < tick) this.step();

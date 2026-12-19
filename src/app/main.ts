@@ -1,0 +1,278 @@
+/**
+ * Composition root: builds the page, wires input → controller → renderer /
+ * audio / observatory, and owns the page lifecycle (begin, resize, tab
+ * suspension, end, again).
+ */
+import './style.css';
+import type { CounterpartSpec } from '../agents/factory';
+import type { CounterpartKind } from '../agents/types';
+import { AudioEngine, type VoiceHandle } from '../audio/engine';
+import { MAPPING_NAMES, type MappingName } from '../core/mapping';
+import { parseRecording, replay } from '../core/recording';
+import { Rng } from '../core/rng';
+import { commandsOf, type SimConfig, type SimEvent } from '../core/simulation';
+import { TICK_HZ } from '../core/time';
+import { Observatory } from '../observatory/observatory';
+import { PointerInput } from '../view/pointer';
+import { Renderer } from '../view/renderer';
+import { SessionController } from './controller';
+import { Transport } from './transport';
+import yokeSource from '../../fixtures/convention-change.json?raw';
+
+const REED_COUNT = 21;
+const WAKE_SECONDS = 3;
+const BLIND_CONDITIONS: readonly CounterpartKind[] = ['passive', 'echo', 'adaptive', 'yoked'];
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+const canvas = $<HTMLCanvasElement>('stage');
+const beginButton = $<HTMLButtonElement>('begin');
+const menuDot = $<HTMLButtonElement>('menu-dot');
+const menu = $<HTMLDivElement>('menu');
+
+// ---------------------------------------------------------------- setup ---
+
+export interface SessionRequest {
+  condition: CounterpartKind | 'blind';
+  seed: number;
+  mapping: MappingName;
+}
+
+function randomSeed(): number {
+  // The seed is chosen outside the simulation and recorded in its config.
+  return crypto.getRandomValues(new Uint32Array(1))[0] as number;
+}
+
+function requestFromUrl(): SessionRequest {
+  const q = new URLSearchParams(location.search);
+  const condition = q.get('condition');
+  const mapping = q.get('mapping') as MappingName | null;
+  const seed = Number(q.get('seed'));
+  return {
+    condition:
+      condition === 'blind' || BLIND_CONDITIONS.includes(condition as CounterpartKind)
+        ? (condition as SessionRequest['condition'])
+        : 'adaptive',
+    seed: Number.isFinite(seed) && q.has('seed') ? seed >>> 0 : randomSeed(),
+    mapping: mapping && MAPPING_NAMES.includes(mapping) ? mapping : 'identity',
+  };
+}
+
+let yokeScript: ReturnType<typeof commandsOf> | null = null;
+function specFor(kind: CounterpartKind): CounterpartSpec {
+  if (kind !== 'yoked') return { kind };
+  yokeScript ??= commandsOf(replay(parseRecording(yokeSource)).log);
+  return { kind: 'yoked', script: yokeScript };
+}
+
+function configFor(request: SessionRequest): { config: SimConfig; blind: boolean } {
+  const blind = request.condition === 'blind';
+  const kind = blind
+    ? new Rng(request.seed).fork('blind-assignment').pick(BLIND_CONDITIONS)
+    : (request.condition as CounterpartKind);
+  return {
+    config: { seed: request.seed, siteCount: REED_COUNT, mapping: request.mapping, counterpart: specFor(kind) },
+    blind,
+  };
+}
+
+let audio: AudioEngine | null = null;
+const transport = new Transport(() => (audio ? audio.now : performance.now() / 1000));
+const initial = configFor(requestFromUrl());
+const controller = new SessionController(transport, initial.config);
+const renderer = new Renderer(canvas, REED_COUNT);
+const humanVoices = new Map<number, VoiceHandle>();
+let hoverReed: number | null = null;
+let beganAtWall: number | null = null;
+
+const observatory = new Observatory($('observatory'), controller, (dock) => renderer.resize(dock), {
+  begin: (request: SessionRequest) => startSession(request),
+  blindConditions: BLIND_CONDITIONS,
+});
+
+// ---------------------------------------------------------------- input ---
+
+const pointer = new PointerInput(canvas, () => renderer.layout, {
+  down(touch, reed, energy) {
+    if (!controller.down(touch, reed, energy)) return;
+    if (audio) humanVoices.set(touch, audio.humanNote(reed, energy));
+  },
+  up(touch) {
+    controller.up(touch);
+    humanVoices.get(touch)?.release();
+    humanVoices.delete(touch);
+  },
+  hover(hit) {
+    hoverReed = hit ? hit.reed : null;
+  },
+});
+
+// ------------------------------------------------------------ listeners ---
+
+function sound(events: readonly SimEvent[]): void {
+  if (!audio) return;
+  const rate = transport.speed;
+  for (const e of events) {
+    if (e.type === 'command') {
+      audio.organismNote(e.reed, e.energy, transport.timeOf(e.atTick), e.holdTicks / TICK_HZ / rate);
+    } else if (e.type === 'impulse' && e.source === 'human') {
+      // Live presses were already sounded at the moment of touch; these are replayed ones.
+      if (e.kind === 'onset' && !humanVoices.has(e.ref)) {
+        humanVoices.set(-e.ref - 1, audio.humanNote(e.reed, e.energy));
+      } else if (e.kind === 'release') {
+        humanVoices.get(-e.ref - 1)?.release();
+        humanVoices.delete(-e.ref - 1);
+      }
+    }
+  }
+}
+
+controller.listen({
+  events(events) {
+    renderer.ingest(events);
+    sound(events);
+  },
+  reset(c) {
+    audio?.hush();
+    humanVoices.clear();
+    pointer.releaseAll();
+    renderer.reset();
+    renderer.siteOfReed = (reed) => c.sim.mapping.toSite(reed);
+    // Restore the last minute of marks so a sought-to moment looks as it did.
+    const from = c.sim.tick - 60 * TICK_HZ;
+    renderer.ingest(
+      c.sim.log.filter((e) => e.tick >= from && e.type === 'impulse'),
+      true,
+    );
+    let maxTouch = 0;
+    for (const i of c.sim.inputs) maxTouch = Math.max(maxTouch, i.touch);
+    pointer.reserveTouchIdsAbove(maxTouch);
+  },
+  mode(mode) {
+    if (mode === 'paused') {
+      audio?.hush();
+      humanVoices.clear();
+    }
+    syncMenu();
+  },
+});
+
+// ------------------------------------------------------------ lifecycle ---
+
+function startSession(request: SessionRequest): void {
+  const { config, blind } = configFor(request);
+  controller.begin(config, { blind });
+  beganAtWall ??= performance.now() / 1000;
+}
+
+async function begin(): Promise<void> {
+  if (!audio) {
+    try {
+      audio = new AudioEngine(REED_COUNT);
+      await audio.resume();
+    } catch (error) {
+      console.warn('Audio unavailable; continuing silently.', error);
+      audio = null;
+    }
+  }
+  beginButton.classList.add('gone');
+  menuDot.hidden = false;
+  controller.begin(initial.config, { blind: initial.blind });
+  beganAtWall = performance.now() / 1000;
+}
+
+beginButton.addEventListener('click', () => void begin(), { once: true });
+
+function syncMenu(): void {
+  const q = (action: string): HTMLButtonElement => menu.querySelector(`[data-action="${action}"]`) as HTMLButtonElement;
+  q('end').hidden = controller.ended || controller.mode === 'idle';
+  q('observatory').hidden = controller.blind;
+  q('again').hidden = !controller.ended;
+}
+
+menuDot.addEventListener('click', () => {
+  menu.hidden = !menu.hidden;
+  syncMenu();
+});
+
+menu.addEventListener('click', (event) => {
+  const action = (event.target as HTMLElement).dataset.action;
+  if (action === 'end') {
+    controller.end();
+    if (!observatory.open) observatory.toggle();
+  } else if (action === 'observatory') observatory.toggle();
+  else if (action === 'again') {
+    if (observatory.open) observatory.toggle();
+    startSession({ ...requestFromUrl(), seed: randomSeed() });
+  }
+  menu.hidden = true;
+});
+
+window.addEventListener('keydown', (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const target = event.target as HTMLElement;
+  if (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA') return;
+  if (event.key === 'o' || event.key === 'O' || event.key === '`') {
+    if (controller.mode === 'idle') return;
+    observatory.toggle();
+  } else if (event.key === ' ' && observatory.open) {
+    event.preventDefault();
+    if (controller.mode === 'paused') controller.play();
+    else controller.pause();
+  } else if (event.key === 'Escape') {
+    menu.hidden = true;
+    if (observatory.open) observatory.toggle();
+  }
+});
+
+window.addEventListener('resize', () => renderer.resize(observatory.dockWidth()));
+
+// Tab suspension: stop the clock and the sound; pick up where we left off.
+let pausedByVisibility = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    pointer.releaseAll();
+    if (controller.mode === 'live' || controller.mode === 'replay') {
+      pausedByVisibility = true;
+      controller.pause();
+    }
+    void audio?.suspend();
+  } else {
+    void audio?.resume().then(() => {
+      if (pausedByVisibility) {
+        pausedByVisibility = false;
+        controller.play();
+      }
+    });
+  }
+});
+// iOS may suspend audio on interruption; any touch brings it back.
+window.addEventListener('pointerdown', () => void audio?.resume(), { passive: true });
+
+// ----------------------------------------------------------------- loop ---
+
+let lastFrame = performance.now();
+let fps = 60;
+let frameCount = 0;
+
+function frame(nowMs: number): void {
+  const dt = nowMs - lastFrame;
+  lastFrame = nowMs;
+  if (dt > 0) fps += 0.05 * (1000 / dt - fps);
+  const tick = controller.frame();
+  const wall = nowMs / 1000;
+  const wake = beganAtWall === null ? 0 : Math.min(1, (wall - beganAtWall) / WAKE_SECONDS);
+  renderer.draw(controller.sim.substrate, tick, {
+    wake: wake * wake * (3 - 2 * wake),
+    wallSeconds: wall,
+    hoverReed,
+    attentionReed: observatory.open ? observatory.attentionReed() : null,
+  });
+  if (audio && frameCount % 12 === 0) audio.setWarmth(controller.mode === 'idle' ? 0 : controller.sim.substrate.totalWarmth());
+  observatory.frame(fps, audio?.voiceCount ?? 0);
+  frameCount++;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// For browser automation and debugging; not used by the app itself.
+Object.assign(window, { __handshake: { controller, renderer, observatory } });

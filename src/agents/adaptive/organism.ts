@@ -194,16 +194,15 @@ export class AdaptiveOrganism implements Counterpart {
 
   // ----------------------------------------------------------- listening ---
 
-  private isSpeaking(tick: Tick): boolean {
-    return this.plan !== null || tick <= this.speakingUntil;
-  }
-
   private onOtherOnset(site: number, energy: number, tick: Tick): void {
     this.lastEventTick = tick;
     this.loudness += TIMING.loudnessLearningRate * (energy - this.loudness);
 
-    if (this.isSpeaking(tick) && this.awaiting && !this.awaiting.overlapped) {
-      this.awaiting.overlapped = true;
+    // Did the other come in on top of the phrase whose reply I am waiting for?
+    // (Notes I add while playing along are not a phrase of mine to be cut across.)
+    const a = this.awaiting;
+    if (a && !a.overlapped && (this.plan !== null || tick <= a.ownEndTick + MOTOR.speakingGrace)) {
+      a.overlapped = true;
       this.traces.push(this.frames.update('overlap'));
     }
     if (this.plan && this.plan.next < this.plan.notes.length) {
