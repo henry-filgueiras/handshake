@@ -27,8 +27,25 @@ export interface VoiceHandle {
 }
 
 interface ActiveVoice {
-  endsAt: number;
+  /** Already being faded out to make room; not to be chosen again. */
+  stolen: boolean;
   kill: () => void;
+}
+
+/**
+ * Noise for audio texture (the breath in a note, the reverb's tail). Seeded,
+ * so the room is the same room on every load and an offline render measures
+ * the same signal twice. Nothing to do with the simulation's randomness.
+ */
+function textureNoise(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 2 - 1;
+  };
 }
 
 export class AudioEngine {
@@ -301,7 +318,7 @@ export class AudioEngine {
   ): VoiceHandle {
     const ctx = this.ctx;
     let released = false;
-    const voice: ActiveVoice = { endsAt: startedAt + 30, kill: () => undefined };
+    const voice: ActiveVoice = { stolen: false, kill: () => undefined };
     const finish = (at: number, tau: number): void => {
       out.gain.cancelScheduledValues(at);
       out.gain.setTargetAtTime(0, at, tau);
@@ -313,7 +330,6 @@ export class AudioEngine {
           /* already stopped */
         }
       }
-      voice.endsAt = end;
       window.setTimeout(
         () => {
           tail.disconnect();
@@ -332,7 +348,17 @@ export class AudioEngine {
       }
     };
     this.voices.push(voice);
-    if (this.voices.length > MAX_VOICES) this.voices[0]?.kill();
+    // Polyphony cap: fade out the oldest voice not already on its way out. Only
+    // in real time — an offline render has no such limit, and its clock has
+    // not started when notes are scheduled, so stealing there would silence
+    // early notes outright.
+    if (this.voices.length > MAX_VOICES && ctx instanceof AudioContext) {
+      const oldest = this.voices.find((v) => !v.stolen);
+      if (oldest) {
+        oldest.stolen = true;
+        oldest.kill();
+      }
+    }
     return {
       release: (when = ctx.currentTime) => {
         if (released) return;
@@ -346,7 +372,8 @@ export class AudioEngine {
   private makeNoise(): AudioBuffer {
     const buffer = this.ctx.createBuffer(1, this.ctx.sampleRate, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1; // audio texture only; not simulation state
+    const noise = textureNoise(0x5eed);
+    for (let i = 0; i < data.length; i++) data[i] = noise();
     return buffer;
   }
 
@@ -355,6 +382,7 @@ export class AudioEngine {
     const rate = this.ctx.sampleRate;
     const length = Math.floor(rate * REVERB_SECONDS);
     const buffer = this.ctx.createBuffer(2, length, rate);
+    const noise = textureNoise(0xa1b2); // one stream across both channels, so left and right differ
     for (let ch = 0; ch < 2; ch++) {
       const data = buffer.getChannelData(ch);
       let lp = 0;
@@ -362,7 +390,7 @@ export class AudioEngine {
         const t = i / rate;
         const envelope = Math.pow(1 - t / REVERB_SECONDS, 2.2) * Math.exp(-t * 1.1);
         const cutoff = 0.5 * Math.exp(-t * 1.6) + 0.04;
-        lp += cutoff * (Math.random() * 2 - 1 - lp);
+        lp += cutoff * (noise() - lp);
         const onset = Math.min(1, t / 0.012);
         data[i] = lp * envelope * onset * 2.4;
       }
