@@ -21,13 +21,27 @@ const ARC_SPAN = (290 * Math.PI) / 180;
 const INNER_FRACTION = 0.27;
 const SHORTEST_FRACTION = 0.56;
 
+/**
+ * The shell is lopsided: long reeds reach a full radius to the left, short
+ * ones ~0.62 of it to the right. On wide screens the core sits at the centre
+ * and height limits the size. On narrow (portrait) screens width limits it, so
+ * the shell's bounding box is centred instead and the reeds get as large as
+ * the width allows — fingertips need the room.
+ */
+const HEIGHT_FRACTION = 0.37;
+const WIDTH_FRACTION = 0.58;
+const LOPSIDED_SHIFT = 0.17;
+
 export function computeLayout(width: number, height: number, reedCount: number, dockRight = 0): Layout {
   const usable = width - dockRight;
-  const radius = Math.min(usable, height) * 0.37;
+  const byHeight = height * HEIGHT_FRACTION;
+  const byWidth = usable * WIDTH_FRACTION;
+  const widthLimited = byWidth < byHeight;
+  const radius = Math.min(byHeight, byWidth);
   return {
     width,
     height,
-    cx: usable / 2,
+    cx: usable / 2 + (widthLimited ? radius * LOPSIDED_SHIFT : 0),
     cy: height * 0.5 - radius * 0.04,
     radius,
     innerRadius: radius * INNER_FRACTION,

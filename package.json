@@ -10,6 +10,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:browser": "node tools/browsercheck.mjs",
+    "check:audio": "node tools/audiocheck.mjs",
     "experiments": "tsx experiments/run.ts",
     "fixtures": "tsx experiments/makeFixtures.ts"
   },

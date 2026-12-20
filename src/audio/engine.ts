@@ -133,7 +133,7 @@ export class AudioEngine {
   setWarmth(total: number): void {
     const x = Math.min(1, total / 5);
     const t = this.ctx.currentTime;
-    this.droneGain.gain.setTargetAtTime(0.012 + 0.075 * x, t, 1.5);
+    this.droneGain.gain.setTargetAtTime(0.008 + 0.05 * x, t, 1.5);
     this.droneFilter.frequency.setTargetAtTime(180 + 700 * x * x, t, 1.5);
   }
 

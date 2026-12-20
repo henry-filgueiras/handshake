@@ -75,9 +75,11 @@ body {
   }
 }
 
+/* Bottom-left, so it stays reachable when the observatory is docked on the right. */
 #menu-dot {
   position: fixed;
-  right: max(14px, env(safe-area-inset-right));
+  left: max(14px, env(safe-area-inset-left));
+  z-index: 6;
   bottom: max(14px, env(safe-area-inset-bottom));
   width: 30px;
   height: 30px;
@@ -104,7 +106,8 @@ body {
 
 #menu {
   position: fixed;
-  right: max(44px, calc(env(safe-area-inset-right) + 44px));
+  z-index: 6;
+  left: max(50px, calc(env(safe-area-inset-left) + 50px));
   bottom: max(16px, env(safe-area-inset-bottom));
   display: flex;
   gap: 18px;
@@ -413,4 +416,15 @@ body {
   border-left: 2px solid var(--line);
   color: var(--dim);
   font-size: 11px;
+}
+@media (max-width: 900px) {
+  /* On small screens the whole panel scrolls as one sheet. */
+  #observatory {
+    display: block;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .obs-body {
+    overflow: visible;
+  }
 }
