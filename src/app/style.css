@@ -428,3 +428,89 @@ body {
     overflow: visible;
   }
 }
+
+/* ------------------------------------------------- evaluation panel ---
+   Off unless asked for (?eval=1 or handshake.overlay(true)). Sits under the
+   observatory when both are open. */
+#eval {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 372px;
+  box-sizing: border-box;
+  padding: 12px 14px 18px;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--bone);
+  overflow-y: auto;
+  z-index: 4;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#eval[hidden] {
+  display: none;
+}
+#eval h2 {
+  margin: 0 0 8px;
+  font: 500 10px/1 var(--sans);
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+#eval pre {
+  margin: 0 0 10px;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.eval-label {
+  margin: 8px 0 4px;
+  opacity: 0.55;
+}
+.eval-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+#eval button {
+  min-width: 28px;
+  padding: 5px 6px;
+  font: inherit;
+  color: var(--bone);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  cursor: pointer;
+}
+#eval button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+#eval-audio {
+  margin: 10px 0 0;
+}
+#eval-audio img {
+  display: block;
+  width: 100%;
+  height: 120px;
+  image-rendering: pixelated;
+  border: 1px solid var(--line);
+}
+#eval-audio figcaption {
+  margin-top: 4px;
+  opacity: 0.6;
+}
+@media (max-width: 899px) {
+  #eval {
+    width: 100vw;
+    top: 55vh;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
+#begin[hidden] {
+  display: none;
+}

@@ -35,6 +35,11 @@ export class SessionController {
   /** The recording being followed in replay / the frozen original after seeking or ending. */
   source: Recording | null = null;
   branchedFrom: Recording['meta']['branchedFrom'];
+  /**
+   * True while time is being advanced faster than it can be heard (evaluator
+   * fast-forward). Listeners should update state but make no sound.
+   */
+  fastForward = false;
   /** Exponential average of simulation cost, microseconds per tick. */
   simMicrosPerTick = 0;
 
@@ -141,6 +146,46 @@ export class SessionController {
     const following = this.source !== null && this.sim.tick < this.source.endTick;
     if (!following && this.ended) return;
     this.advanceOne(following);
+  }
+
+  /**
+   * Advance `ticks` at once while paused, as fast as the machine allows,
+   * following the source recording if there is more of it. Used by evaluators
+   * running on a manual clock. Returns the number of ticks actually advanced.
+   */
+  advanceManual(ticks: number): number {
+    if (this.mode !== 'paused') return 0;
+    this.fastForward = true;
+    const produced: SimEvent[] = [];
+    let done = 0;
+    try {
+      for (; done < ticks; done++) {
+        const following = this.source !== null && this.sim.tick < this.source.endTick;
+        if (!following && this.ended) break;
+        for (const e of this.advanceOne(following, true)) produced.push(e);
+      }
+      if (produced.length) this.dispatch(produced);
+    } finally {
+      this.fastForward = false;
+    }
+    return done;
+  }
+
+  /**
+   * Scripted input at explicit ticks (evaluators). If a recording is being
+   * followed, this branches from it first. Works while paused, so a manual
+   * clock can queue input and then advance.
+   */
+  inject(inputs: readonly HumanInput[]): boolean {
+    if (this.mode === 'idle') return false;
+    if (this.source) {
+      const wasPaused = this.mode === 'paused';
+      this.branch();
+      if (wasPaused) this.pause();
+    }
+    if (this.ended) return false;
+    for (const input of inputs) this.sim.enqueue(input);
+    return true;
   }
 
   /**

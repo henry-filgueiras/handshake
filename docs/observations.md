@@ -100,6 +100,20 @@ sessions.
 can double one gap in a phrase; a participant who treats that gap as the end
 of the organism's turn will come in over the remainder.
 
+**A replay looks responsive to anyone who waits for it.** *Observed*
+(`npm run signatures`, 8 seeds): against a scripted turn-taker the yoked
+replay — which hears nothing — has 61 % of the participant's phrases followed
+by one of its own within four seconds, and 56 % of those "replies" resemble
+what the participant played (its source session used similar material).
+Against a participant who ignores it, replay and organism are
+indistinguishable on timing statistics (0.28 vs 0.31). Only intervention
+separates them: the same moment replayed with different inputs changes the
+organism's and the echo's behaviour every time and the replay's never.
+*Inferred:* a blind human participant who is a polite turn-taker may credit
+the replay with listening. This strengthens the case for the yoked control and
+for not trusting impressions of responsiveness — the brief's warning about
+agency attribution, measured.
+
 ## Open questions
 
 - Is the echo control as compelling as the organism in a blind session? This

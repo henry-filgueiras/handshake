@@ -1,6 +1,6 @@
 # Checkpoint
 
-_Last updated 2026-12-19, end of the first build session._
+_Last updated 2026-12-19, after adding evaluator tooling._
 
 ## Status
 
@@ -8,7 +8,9 @@ Milestones A–F of the brief are in a runnable state.
 
 - Instrument (canvas + Web Audio), four counterparts, adaptive organism: done.
 - Observatory with replay, seek, step, branch, export/import, fixtures: done.
-- 49 Vitest tests, 28 headless browser checks, audio level check: all passing.
+- 62 Vitest tests, 53 headless browser checks, audio level check: all passing.
+- Evaluator tooling for AI/scripted testers (`window.handshake`, `?eval=1`,
+  `npm run snap`): done. Guide: `docs/evaluating.md`.
 - Documentation trail in `docs/`: written.
 - **Not done: any session with a human participant, and any listening.** The
   audio has only been measured for level, never heard. See `docs/limitations.md`.
@@ -47,4 +49,9 @@ npm run test:browser            # with dev server running
   ("independent perceptual frames") guards it.
 - Trace records are emitted at decision time and rendered verbatim. Do not add
   explanation logic to the observatory.
-- `window.__handshake` exposes controller/renderer for automation only.
+- `window.handshake` is the evaluator API (stable, JSON, respects blind mode);
+  `window.__handshake` is raw handles for debugging and unblinds a blind session.
+- Observable statistics (`src/eval/metrics.ts`) must never read trace records;
+  `tests/eval.test.ts` guards it.
+- Observed correlation is not contingency: a replay scores 0.61 against a
+  participant who waits for it. Use `probe` (intervention) for cause.

@@ -94,6 +94,15 @@ simulated.
   `Timeline`, `inspector` (the six questions), panels built from the
   counterpart's `snapshot()`.
 
+## Evaluator tooling
+
+`src/eval/` is a fourth consumer alongside renderer, audio and observatory. It
+adds two controller operations — `inject` (timestamped input through the same
+queue as the pointer) and `advanceManual` (many ticks at once while paused) —
+and otherwise only reads. Observable metrics read impulses only; reports copy
+trace records; `probe` replays the current recording into throwaway
+simulations. See `docs/evaluating.md`.
+
 ## Adding another counterpart
 
 Implement `Counterpart` (`src/agents/types.ts`): `step(observation)` returning

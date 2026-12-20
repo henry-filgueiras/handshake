@@ -181,6 +181,121 @@ for (const kind of ['passive', 'echo', 'yoked']) {
   await page.context().close();
 }
 
+// 6. Evaluator API ----------------------------------------------------------
+{
+  const { page, errors } = await open('?eval=1&seed=3');
+  await page.waitForFunction(() => window.handshakeReady === true);
+  const h = (fn, arg) => page.evaluate(fn, arg);
+  let st = await h(() => window.handshake.state());
+  check('?eval=1 starts a session on the manual clock without a gesture', st.mode === 'paused' && st.clock === 'manual' && st.seconds === 0, JSON.stringify(st));
+  await page.waitForTimeout(500);
+  st = await h(() => window.handshake.state());
+  check('manual clock: time does not pass by itself', st.seconds === 0);
+
+  const r1 = await h(() => window.handshake.perturb([8, 10, 12], { listen: 6 }));
+  check('perturb returns a report of the window', r1.window.toSeconds === 6.75 && r1.observable.you.notes === 3 && typeof r1.transcript === 'string', r1.transcript.replace(/\n/g, ' / '));
+  check('perturb reports the counterpart\'s response and its decision', r1.response !== null && r1.internal.decisions.length >= 1, JSON.stringify(r1.response));
+
+  // Determinism through the API: the same page state reached twice gives the same report.
+  const again = await (async () => {
+    const two = await open('?eval=1&seed=3');
+    await two.page.waitForFunction(() => window.handshakeReady === true);
+    const r = await two.page.evaluate(() => window.handshake.perturb([8, 10, 12], { listen: 6 }));
+    await two.context.close();
+    return r;
+  })();
+  check('the same seed and script give the same report', JSON.stringify(again) === JSON.stringify(r1));
+
+  await h(() => window.handshake.bookmark('a'));
+  const before = await h(() => window.handshake.state());
+  const probe = await h(() => window.handshake.probe({ same: [8, 10, 12], reversed: [12, 10, 8], high: [16, 18, 20] }, { listen: 6 }));
+  const after = await h(() => window.handshake.state());
+  check('probe runs counterfactuals without moving the session', before.seconds === after.seconds && before.notes.you === after.notes.you && Object.keys(probe.results).length === 4, probe.replies.join(' | '));
+  check('probe: silence and a phrase lead to different futures', probe.results['(silence)'].observable.you.notes === 0 && probe.results.same.observable.you.notes === 3);
+
+  const r2 = await h(() => window.handshake.perturb([8, 10, 12], { listen: 6 }));
+  const back = await h(() => window.handshake.goto('a'));
+  const r3 = await h(() => window.handshake.perturb([8, 10, 12], { listen: 6 }));
+  check('goto returns to a bookmark; replaying the same input reproduces the same reply', back.seconds === before.seconds && JSON.stringify(r2.response) === JSON.stringify(r3.response), JSON.stringify(r3.response));
+  check('probe predicted what then happened', JSON.stringify(probe.results.same.response) === JSON.stringify(r2.response));
+
+  // Clicking: the reed buttons and the canvas itself, on the manual clock.
+  const t0 = (await h(() => window.handshake.state())).seconds;
+  await page.click('#eval [data-reed="5"]');
+  await page.click('#eval [data-reed="7"]');
+  await page.click('#eval [data-advance="5"]');
+  const lay = await h(() => window.handshake.layout());
+  await page.mouse.click(lay.reeds[9].x, lay.reeds[9].y);
+  st = await h(() => window.handshake.state());
+  const tr = await h(() => window.handshake.transcript({ last: 6 }));
+  check('reed buttons and time buttons drive the manual clock', Math.abs(st.seconds - (t0 + 0.25 + 0.25 + 5 + 0.25)) < 0.011, `${t0} → ${st.seconds}`);
+  check('buttons and canvas clicks reach the instrument', /you\s+5 7/.test(tr) && /you\s+9/.test(tr), tr.replace(/\n/g, ' / '));
+  const text = await page.evaluate(() => document.querySelector('#eval-readout').textContent);
+  check('the panel carries state, statistics and transcript as page text', /manual clock/.test(text) && /answered/.test(text) && /you\s+8 10 12/.test(text));
+
+  const audio = await h(() => window.handshake.hear({ last: 8 }));
+  const hasImg = await page.evaluate(() => (document.querySelector('#eval-audio img').getAttribute('src') ?? '').startsWith('data:image/png'));
+  check('hear renders audio offline: finite levels, no clipping, a spectrogram', audio.clippedSamples === 0 && audio.peakDbfs < 0 && audio.peakDbfs > -60 && hasImg, `peak ${audio.peakDbfs} dBFS, centroid ${audio.spectralCentroidHz} Hz`);
+  const png = await h(() => window.handshake.capture({ maxWidth: 640 }));
+  check('capture returns a PNG of the canvas', png.startsWith('data:image/png') && png.length > 5000, `${Math.round(png.length / 1024)} kB`);
+  if (shots) await page.screenshot({ path: `${shots}/eval.png` });
+
+  const ens = await h(() => window.handshake.ensemble({ seeds: [1, 2, 3, 4], condition: 'echo', seconds: 60 }));
+  const ens2 = await h(() => window.handshake.ensemble({ seeds: [1, 2, 3, 4], condition: 'adaptive', seconds: 60 }));
+  check('ensemble separates the echo control from the organism on observable statistics', ens.aggregate.echoRate.mean === 1 && ens2.aggregate.echoRate.mean < 0.6, `echo ${ens.aggregate.echoRate.mean} vs adaptive ${ens2.aggregate.echoRate.mean}`);
+
+  // The session, driven through the API, is an ordinary recording.
+  const verified = await page.evaluate(async () => {
+    const c = window.__handshake.controller;
+    const { replay, behaviourDigest, recordingOf } = await import('/src/core/recording.ts');
+    const rec = recordingOf(c.sim);
+    return behaviourDigest(replay(rec).log) === rec.digest;
+  });
+  check('an evaluator-driven session replays to the same digest', verified);
+  check('no console errors (evaluator)', errors.length === 0, errors.join(' | '));
+  await page.context().close();
+}
+
+// 7. Evaluator: blind, fixtures, real time -------------------------------------
+{
+  const { page, errors } = await open('?eval=1&condition=blind&seed=5&play=8,10,12&listen=6');
+  await page.waitForFunction(() => window.handshakeReady === true);
+  const boot = await page.evaluate(() => window.handshakeBoot);
+  const st = await page.evaluate(() => window.handshake.state());
+  const text = await page.evaluate(() => document.querySelector('#eval').textContent);
+  const kind = await page.evaluate(() => window.__handshake.controller.sim.config.counterpart.kind);
+  check('blind: the API and the panel withhold the condition, seed and internals',
+    st.condition === 'sealed' && st.seed === 'sealed' && boot.report.internal === 'sealed'
+    && (await page.evaluate(() => window.handshake.internals())) === 'sealed' && !text.includes('believes') && /BLIND/.test(text));
+  const ended = await page.evaluate(() => window.handshake.end());
+  check('blind: ending reveals the counterpart', ended.wasBlind === true && ended.counterpart === kind && ended.condition === kind, ended.counterpart);
+  check('no console errors (blind evaluator)', errors.length === 0, errors.join(' | '));
+  await page.context().close();
+}
+{
+  const { page, errors } = await open('?eval=1&fixture=interruption-and-repair&t=60');
+  await page.waitForFunction(() => window.handshakeReady === true);
+  let st = await page.evaluate(() => window.handshake.state());
+  check('?fixture=…&t=… snaps to a moment in a recording', st.seconds === 60 && st.mode === 'paused' && st.notes.you > 0, JSON.stringify(st.notes));
+  const followed = await page.evaluate(() => window.handshake.advance(5));
+  const r = await page.evaluate(() => window.handshake.perturb([3, 4, 5], { listen: 4 }));
+  st = await page.evaluate(() => window.handshake.state());
+  check('advance follows the recording; perturb branches from it', followed.window.toSeconds === 65 && /you\s+3 4 5/.test(r.transcript) && st.seconds === 69.75, `${st.seconds}s`);
+  check('no console errors (fixture)', errors.length === 0, errors.join(' | '));
+  await page.context().close();
+}
+{
+  const { page, errors } = await open('?seed=3');
+  const started = await page.evaluate(() => window.handshake.start({ seed: 3, clock: 'realtime' }));
+  const t = Date.now();
+  const r = await page.evaluate(() => window.handshake.perturb([8, 10, 12], { listen: 2.5 }));
+  const wall = (Date.now() - t) / 1000;
+  check('real-time clock: perturb takes as long as it says and gets the same reply as the manual clock',
+    started.clock === 'realtime' && wall > 3 && wall < 5 && /other\s+12 14 16/.test(r.transcript), `${wall.toFixed(1)} s · ${r.transcript.replace(/\n/g, ' / ')}`);
+  check('no console errors (real-time evaluator)', errors.length === 0, errors.join(' | '));
+  await page.context().close();
+}
+
 await browser.close();
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - failed}/${results.length} browser checks passed`);

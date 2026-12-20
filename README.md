@@ -42,9 +42,11 @@ and learns which kinds of reply work. See [docs/organism.md](docs/organism.md).
 |---|---|
 | `npm run dev` | run locally |
 | `npm run build` / `npm run preview` | type-check, production build, serve it |
-| `npm test` | 49 unit and behavioural tests (Vitest, Node) |
+| `npm test` | 62 unit and behavioural tests (Vitest, Node) |
 | `npm run experiments` | the multi-seed behavioural report |
-| `npm run test:browser` | 28 headless browser checks (needs `npm run dev` running and a local Chrome) |
+| `npm run test:browser` | 53 headless browser checks (needs `npm run dev` running and a local Chrome) |
+| `npm run snap -- …` | snap to a state, perturb, save screenshot + spectrogram + report (same requirements) |
+| `npm run signatures` | each counterpart's observable signature across seeds |
 | `npm run check:audio` | offline render of worst-case passages; reports peak/RMS |
 | `npm run fixtures` | regenerate the bundled recordings after an intentional behaviour change |
 
@@ -87,6 +89,20 @@ corner dot. `Space` pauses, `Esc` closes.
 
 For a blind first session send someone `http://localhost:5173/?condition=blind`.
 
+### Evaluating it with an AI or a script
+
+`?eval=1` starts a session on a **manual clock** with an evaluation overlay,
+and `window.handshake` lets a browser-driving agent play exact phrases, let
+time pass, get a compact report of what changed, run counterfactuals on a
+clone of the present moment, bookmark and return, and "see" the audio as
+numbers and a spectrogram. `npm run snap` does the same from the shell and
+writes a screenshot plus a JSON report. See
+[docs/evaluating.md](docs/evaluating.md).
+
+```sh
+npm run snap -- --out /tmp/s1 --seed 3 --play "8 10 12" --listen 6 --hear 8
+```
+
 ### Layout
 
 ```
@@ -97,9 +113,10 @@ src/audio/        tuning and the Web Audio engine
 src/view/         geometry, canvas renderer, pointer gestures
 src/app/          composition root, session controller, transport
 src/observatory/  log index, timeline, inspector, panels
-experiments/      synthetic participants, scenario harness, report, fixture generator
+src/eval/         evaluator API (window.handshake), overlay, observable metrics, audio probe, scripted participants
+experiments/      scenario harness, multi-seed report, signatures, fixture generator
 tests/            unit + behavioural tests
-tools/            headless browser checks, audio level check, screenshot helpers
+tools/            headless browser checks, snap, audio level check, screenshot helpers
 fixtures/         bundled recordings (regression fixtures, demos, yoke source)
 docs/             vision, architecture, organism, experiments, observations, limitations, decisions
 CHECKPOINT.md     current status and how to resume work

@@ -12,6 +12,8 @@ import { parseRecording, replay } from '../core/recording';
 import { Rng } from '../core/rng';
 import { commandsOf, type SimConfig, type SimEvent } from '../core/simulation';
 import { TICK_HZ } from '../core/time';
+import { createEvalApi, type Condition } from '../eval/api';
+import { EvalOverlay } from '../eval/overlay';
 import { Observatory } from '../observatory/observatory';
 import { PointerInput } from '../view/pointer';
 import { Renderer } from '../view/renderer';
@@ -84,7 +86,11 @@ const humanVoices = new Map<number, VoiceHandle>();
 let hoverReed: number | null = null;
 let beganAtWall: number | null = null;
 
-const observatory = new Observatory($('observatory'), controller, (dock) => renderer.resize(dock), {
+const evalOverlay = new EvalOverlay($('eval'), controller, canvas);
+/** Space the instrument leaves free on the right for whichever panel is open. */
+const dock = (): number => Math.max(observatory.dockWidth(), evalOverlay.dockWidth());
+
+const observatory: Observatory = new Observatory($('observatory'), controller, () => renderer.resize(dock()), {
   begin: (request: SessionRequest) => startSession(request),
   blindConditions: BLIND_CONDITIONS,
 });
@@ -93,7 +99,11 @@ const observatory = new Observatory($('observatory'), controller, (dock) => rend
 
 const pointer = new PointerInput(canvas, () => renderer.layout, {
   down(touch, reed, energy) {
-    if (!controller.down(touch, reed, energy)) return;
+    if (!controller.down(touch, reed, energy)) {
+      // On an evaluator's manual clock a click is a note followed by a step of time.
+      if (evaluator.engaged && evaluator.clock === 'manual') evaluator.tap(reed, energy);
+      return;
+    }
     if (audio) humanVoices.set(touch, audio.humanNote(reed, energy));
   },
   up(touch) {
@@ -109,7 +119,8 @@ const pointer = new PointerInput(canvas, () => renderer.layout, {
 // ------------------------------------------------------------ listeners ---
 
 function sound(events: readonly SimEvent[]): void {
-  if (!audio) return;
+  // Fast-forwarded time (an evaluator's manual clock) is not heard.
+  if (!audio || controller.fastForward) return;
   const rate = transport.speed;
   for (const e of events) {
     if (e.type === 'command') {
@@ -162,6 +173,35 @@ function startSession(request: SessionRequest): void {
   const { config, blind } = configFor(request);
   controller.begin(config, { blind });
   beganAtWall ??= performance.now() / 1000;
+}
+
+/** Begin without the "touch" gate: no user gesture, so no audio, and no waking animation. */
+function startUngated(request: SessionRequest): void {
+  beginButton.hidden = true;
+  menuDot.hidden = false;
+  beganAtWall = performance.now() / 1000 - WAKE_SECONDS;
+  startSession(request);
+}
+
+/**
+ * A session begun without a gesture is silent. The first real touch may
+ * create the audio engine; the transport is then re-anchored because its
+ * clock has just changed from the page clock to the audio clock.
+ */
+let audioPending = false;
+async function ensureAudio(): Promise<void> {
+  if (audio || audioPending || controller.mode === 'idle') return;
+  audioPending = true;
+  try {
+    const engine = new AudioEngine(REED_COUNT);
+    await engine.resume();
+    audio = engine;
+    controller.setRate(transport.speed);
+  } catch (error) {
+    console.warn('Audio unavailable; continuing silently.', error);
+  } finally {
+    audioPending = false;
+  }
 }
 
 async function begin(): Promise<void> {
@@ -224,7 +264,7 @@ window.addEventListener('keydown', (event) => {
   }
 });
 
-window.addEventListener('resize', () => renderer.resize(observatory.dockWidth()));
+window.addEventListener('resize', () => renderer.resize(dock()));
 
 // Tab suspension: stop the clock and the sound; pick up where we left off.
 let pausedByVisibility = false;
@@ -246,7 +286,14 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 // iOS may suspend audio on interruption; any touch brings it back.
-window.addEventListener('pointerdown', () => void audio?.resume(), { passive: true });
+window.addEventListener(
+  'pointerdown',
+  (event) => {
+    if (audio) void audio.resume();
+    else if (event.isTrusted) void ensureAudio();
+  },
+  { passive: true },
+);
 
 // ----------------------------------------------------------------- loop ---
 
@@ -254,11 +301,7 @@ let lastFrame = performance.now();
 let fps = 60;
 let frameCount = 0;
 
-function frame(nowMs: number): void {
-  const dt = nowMs - lastFrame;
-  lastFrame = nowMs;
-  if (dt > 0) fps += 0.05 * (1000 / dt - fps);
-  const tick = controller.frame();
+function paint(nowMs: number, tick: number): void {
   const wall = nowMs / 1000;
   const wake = beganAtWall === null ? 0 : Math.min(1, (wall - beganAtWall) / WAKE_SECONDS);
   renderer.draw(controller.sim.substrate, tick, {
@@ -267,12 +310,95 @@ function frame(nowMs: number): void {
     hoverReed,
     attentionReed: observatory.open ? observatory.attentionReed() : null,
   });
+  evalOverlay.draw(renderer.layout, renderer.pixelRatio);
+}
+
+function frame(nowMs: number): void {
+  const dt = nowMs - lastFrame;
+  lastFrame = nowMs;
+  if (dt > 0) fps += 0.05 * (1000 / dt - fps);
+  paint(nowMs, controller.frame());
   if (audio && frameCount % 12 === 0) audio.setWarmth(controller.mode === 'idle' ? 0 : controller.sim.substrate.totalWarmth());
   observatory.frame(fps, audio?.voiceCount ?? 0);
+  evalOverlay.refresh(nowMs);
   frameCount++;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-// For browser automation and debugging; not used by the app itself.
+// ------------------------------------------------------------ evaluator ---
+
+/**
+ * `window.handshake`: the interface for scripted and AI evaluators (see
+ * docs/evaluating.md). It draws synchronously on request, because a tab driven
+ * by automation is often in the background, where animation frames stop.
+ */
+const evaluator = createEvalApi({
+  controller,
+  canvas,
+  layout: () => renderer.layout,
+  start: (request) => startUngated(request),
+  configFor: (request) => configFor(request),
+  randomSeed,
+  redraw() {
+    paint(performance.now(), controller.sim.tick);
+    evalOverlay.refresh(Infinity);
+  },
+  setOverlay(on) {
+    evalOverlay.setOn(on);
+    renderer.resize(dock());
+  },
+  showSpectrogram: (dataUrl, caption) => evalOverlay.showSpectrogram(dataUrl, caption),
+});
+evalOverlay.attach(evaluator);
+
+/**
+ * `?eval=1` snaps straight to a state with the overlay on, so one navigation
+ * is enough for one screenshot:
+ *   &fixture=<name>&t=<seconds>   open a bundled recording at a moment
+ *   &play=3,5,7&listen=6          then play a phrase and let time pass
+ *   &hear=10                      then render the last seconds of audio
+ *   &clock=realtime               (default is the manual clock)
+ * `window.handshakeReady` becomes true, and `window.handshakeBoot` holds the report.
+ */
+async function bootEvaluation(q: URLSearchParams): Promise<void> {
+  const boot: Record<string, unknown> = {};
+  try {
+    evaluator.overlay(true);
+    const fixture = q.get('fixture');
+    if (fixture) {
+      boot.state = await evaluator.load(fixture, q.has('t') ? Number(q.get('t')) : undefined);
+    } else {
+      const request = requestFromUrl();
+      boot.state = evaluator.start({
+        condition: request.condition as Condition,
+        seed: q.has('seed') ? request.seed : 1,
+        mapping: request.mapping,
+        clock: q.get('clock') === 'realtime' ? 'realtime' : 'manual',
+      });
+    }
+    const play = q.get('play');
+    const listen = q.has('listen') ? Number(q.get('listen')) : undefined;
+    if (play) {
+      const reeds = play.split(/[\s,]+/).filter(Boolean).map((token) => (token === '-' ? null : Number(token)));
+      boot.report = await evaluator.perturb(reeds, { listen });
+    } else if (listen) {
+      boot.report = await evaluator.advance(listen);
+    }
+    if (q.has('hear')) boot.audio = await evaluator.hear({ last: Number(q.get('hear')) || 10 });
+  } catch (error) {
+    boot.error = error instanceof Error ? error.message : String(error);
+    console.error(error);
+  }
+  Object.assign(window, { handshakeBoot: boot, handshakeReady: true });
+  document.documentElement.dataset.evalReady = 'true';
+}
+
+Object.assign(window, { handshake: evaluator });
+{
+  const q = new URLSearchParams(location.search);
+  if (q.has('eval')) void bootEvaluation(q);
+}
+
+// Raw handles, for debugging. Evaluators should use `handshake`; reading these in a blind session unblinds it.
 Object.assign(window, { __handshake: { controller, renderer, observatory } });

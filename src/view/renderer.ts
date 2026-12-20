@@ -108,6 +108,11 @@ export class Renderer {
     this.resize(0);
   }
 
+  /** Device pixels per CSS pixel in use (for overlays drawn on the same canvas). */
+  get pixelRatio(): number {
+    return this.dpr;
+  }
+
   resize(dockRight: number): void {
     const width = this.canvas.clientWidth || window.innerWidth;
     const height = this.canvas.clientHeight || window.innerHeight;
@@ -165,7 +170,8 @@ export class Renderer {
   draw(substrate: Substrate, tick: number, options: DrawOptions): void {
     const ctx = this.ctx;
     const L = this.layout;
-    const dtTicks = Math.max(0, Math.min(20, tick - this.lastDrawTick));
+    // Large steps are legitimate (seek, evaluator fast-forward): decay by the true elapsed time.
+    const dtTicks = Math.max(0, Math.min(6000, tick - this.lastDrawTick));
     this.lastDrawTick = tick;
     this.decay(dtTicks);
 

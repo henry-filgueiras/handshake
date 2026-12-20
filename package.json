@@ -13,7 +13,9 @@
     "test:browser": "node tools/browsercheck.mjs",
     "check:audio": "node tools/audiocheck.mjs",
     "experiments": "tsx experiments/run.ts",
-    "fixtures": "tsx experiments/makeFixtures.ts"
+    "fixtures": "tsx experiments/makeFixtures.ts",
+    "snap": "node tools/snap.mjs",
+    "signatures": "tsx experiments/signatures.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

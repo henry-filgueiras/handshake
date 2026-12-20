@@ -60,7 +60,9 @@ export function recordingOf(sim: Simulation, meta: Recording['meta'] = {}): Reco
     format: RECORDING_FORMAT,
     version: RECORDING_VERSION,
     config: JSON.parse(JSON.stringify(sim.config)) as SimConfig,
-    inputs: sim.inputs.map((i) => ({ ...i })),
+    // Inputs may be enqueued ahead of time (scripted evaluators), so order by tick;
+    // the sort is stable, preserving arrival order within a tick.
+    inputs: sim.inputs.map((i) => ({ ...i })).sort((a, b) => a.tick - b.tick),
     endTick: sim.tick,
     digest: behaviourDigest(sim.log),
     meta,
