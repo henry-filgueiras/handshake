@@ -1,7 +1,7 @@
 {
   "name": "handshake",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "An experiment in first contact through shared consequences",
   "scripts": {
@@ -25,7 +25,8 @@
     "ghost:experiments": "tsx experiments/ghost.ts",
     "specimens": "tsx experiments/makeSpecimens.ts",
     "demo": "tsx experiments/makeDemo.ts",
-    "shots": "node tools/afterimage.mjs"
+    "shots": "node tools/afterimage.mjs",
+    "perf": "node tools/perf.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

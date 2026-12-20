@@ -61,6 +61,8 @@ export class AfterimageRenderer implements Treatment {
   private dpr = 1;
   private hdr = false;
   private backend = 'WebGL2';
+  /** True when the browser says WebGL is drawn by a software rasteriser (no GPU, or acceleration switched off). */
+  software = false;
   private readonly list = new DisplayList();
   private programs!: { segment: Program; sprite: Program; field: Program; trail: Program; down: Program; up: Program; composite: Program };
   private segmentVao!: WebGLVertexArrayObject;
@@ -121,6 +123,7 @@ export class AfterimageRenderer implements Treatment {
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER));
     this.backend = `WebGL2 · ${name}`;
+    this.software = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(String(name));
     this.programs = {
       segment: this.program(SEGMENT_VS, SEGMENT_FS, ['uRes']),
       sprite: this.program(SPRITE_VS, SPRITE_FS, ['uRes']),

@@ -50,8 +50,9 @@ async function section(name, run) {
   for (const { context } of opened) await context.close().catch(() => {});
 }
 
-async function open(query, viewport = { width: 1280, height: 800 }, extra = {}) {
+async function open(query, viewport = { width: 1280, height: 800 }, { init, ...extra } = {}) {
   const context = await browser.newContext({ viewport, ...extra });
+  if (init) await context.addInitScript(init);
   const page = await context.newPage();
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -649,6 +650,134 @@ await section('keylight', async () => {
 
 // 12. Hosting ------------------------------------------------------------------
 check(`every request stayed inside ${new URL(base).pathname} and succeeded`, strays.length === 0 && site.misses.length === 0, [...new Set([...strays, ...site.misses.map((m) => 'server 404: ' + m)])].slice(0, 6).join(' | '));
+
+// The picture: treatments, what it may know, seeking, fallback, blind ---------
+await section('afterimage', async () => {
+  const at = (page, seconds) => page.evaluate((sec) => { const h = window.__handshake; h.controller.seek(Math.round(sec * 100)); h.redraw(); return window.handshake.visual(); }, seconds);
+  // What a visitor gets by default depends on the machine: Afterimage where WebGL2 has a GPU behind it; the
+  // classic picture, with the reason stated, where WebGL would be drawn in software (a CI runner).
+  const plain = await open('?seed=5');
+  await begin(plain.page);
+  let v = await plain.page.evaluate(() => window.handshake.visual());
+  const software = v.treatment === 'classic';
+  check('by default: Afterimage where there is a GPU; otherwise the classic picture, saying why', software ? /software/i.test(v.fallback ?? '') && plain.errors.length === 0 : v.treatment === 'afterimage' && v.fallback === null, software ? v.fallback : v.renderer.backend);
+  // From here Afterimage is asked for by name, so that it is exercised on either kind of machine.
+  const A = software ? '&renderer=afterimage&quality=low' : '';
+  const { page, errors } = await open('?seed=5' + A);
+  await begin(page);
+  v = await page.evaluate(() => window.handshake.visual());
+  const glShown = () => page.evaluate(() => !document.getElementById('stage-gl').hidden);
+  check('the afterimage picture is drawn with WebGL2', v.treatment === 'afterimage' && /webgl2/i.test(v.renderer.backend) && v.fallback === null && (await glShown()), `${v.renderer.backend}; quality ${v.qualityInUse}`);
+  check('a new session starts with the theatrical policy and an empty scene', v.policy === 'theatrical' && v.census.past === 0 && v.census.intended === 0 && v.census.abandoned === 0);
+
+  // The demonstration: the facts in the picture at each moment, read back.
+  const loaded = await page.evaluate(() => window.handshake.load('afterimage', 0));
+  const marks = await page.evaluate(() => window.handshake.marks());
+  const digest = await page.evaluate(() => window.handshake.verify());
+  check('the demonstration loads, carries its marks, and verifies', marks.length >= 6 && digest.status === 'reproduced' && digest.digest.match === true && digest.digest.recorded === 'c5b56dff', `${loaded.compatibility}; ${digest.status} ${digest.digest.replayed}`);
+  const before = await at(page, 17.5);
+  const preparing = await at(page, 18.3);
+  const interrupted = await at(page, 18.9);
+  const later = await at(page, 30);
+  check('before the organism decides, nothing of its answer is in the picture (no knowledge of the future, even in a recording)', before.census.intended === 0 && before.census.abandoned === 0 && before.tally.intended === 0 && before.tally.abandoned === 0, JSON.stringify(before.census).slice(0, 160));
+  check('once decided, the answer is there as intentions before any of it sounds', preparing.census.intended + preparing.census.committed >= 6 && preparing.tally.intended >= 4 && preparing.census.abandoned === 0, `intended ${preparing.census.intended}, committed ${preparing.census.committed}`);
+  check('after the interruption the unplayed notes are drawn as given up, with debris', interrupted.census.abandoned === 5 && interrupted.tally.abandoned === 5 && interrupted.tally.debris > 0 && interrupted.census.intended === 0, `abandoned ${interrupted.census.abandoned}, energy ${interrupted.census.abandonedEnergy}, debris ${interrupted.tally.debris}`);
+  check('…and are gone once the afterimage has faded', later.census.abandoned === 0 && later.tally.debris === 0);
+  const again = await at(page, 17.5);
+  const strip = ({ census, tally }) => JSON.stringify({ census, tally });
+  check('seeking back leaves no remnant of the future it came from', strip(again) === strip(before), strip(again).slice(0, 140));
+  const there = await at(page, 18.9);
+  check('…and a moment is drawn the same however it was reached', strip(there) === strip(interrupted));
+  // Branching: touch during the preparation; the recording's future must not remain.
+  await at(page, 18.3);
+  await page.evaluate(() => window.handshake.play([3], { gap: 0.1 }));
+  const branched = await page.evaluate(() => { window.__handshake.redraw(); return { v: window.handshake.visual(), s: window.handshake.state() }; });
+  check('a branch keeps only its own history', branched.v.census.plans.every((p) => p.decidedAtSeconds <= branched.s.seconds + 0.001) && branched.v.census.past >= 1, `${branched.v.census.plans.length} plans at ${branched.s.seconds}s`);
+
+  // Treatments: switching is presentation only.
+  const p2 = await open('?seed=5' + A);
+  await begin(p2.page);
+  await p2.page.evaluate(() => window.handshake.load('afterimage', 19));
+  const identity = () => p2.page.evaluate(() => JSON.stringify(window.handshake.identity()));
+  const id0 = await identity();
+  const seen = [];
+  for (let i = 0; i < 6; i++) { await p2.page.keyboard.press('v'); await p2.page.waitForTimeout(60); seen.push(await p2.page.evaluate(() => { window.__handshake.redraw(); const r = window.handshake.visual(); return `${r.treatment}:${!document.getElementById('stage-gl').hidden}:${r.census.abandoned}`; })); }
+  check('V switches between the pictures, repeatedly, each showing the same facts', seen.join(' ') === 'classic:false:5 afterimage:true:5 classic:false:5 afterimage:true:5 classic:false:5 afterimage:true:5', seen.join(' '));
+  check('…and the session is untouched by it', (await identity()) === id0);
+  const shot = await p2.page.evaluate(() => { const url = window.handshake.capture({ maxWidth: 400 }); return new Promise((resolve) => { const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data; let lit = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 120) lit++; resolve({ w: img.width, h: img.height, lit }); }; img.src = url; }); });
+  check('capture() returns the picture that is on screen, not a blank canvas', shot.w === 400 && shot.lit > 200, JSON.stringify(shot));
+  for (let i = 0; i < 4; i++) await p2.page.evaluate((seed) => { window.handshake.start({ seed }); window.handshake.play([4, 9], { gap: 0.2 }); }, 20 + i);
+  await p2.page.waitForTimeout(200);
+  const restarted = await p2.page.evaluate(() => { window.__handshake.redraw(); return window.handshake.visual(); });
+  check('restarting repeatedly leaves one clean scene', restarted.treatment === 'afterimage' && restarted.census.past <= 4 && restarted.census.abandoned === 0 && restarted.renderer.contextLosses === 0, JSON.stringify(restarted.census).slice(0, 120));
+  // Losing the WebGL context (a GPU reset, a backgrounded phone tab) and getting it back.
+  const lost = await p2.page.evaluate(async () => {
+    const ext = document.getElementById('stage-gl').getContext('webgl2').getExtension('WEBGL_lose_context');
+    if (!ext) return null;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    ext.loseContext(); await wait(300);
+    window.handshake.play([5], { gap: 0.1 });
+    const during = window.__handshake.stage.stats().renderer.backend;
+    ext.restoreContext(); await wait(400);
+    window.__handshake.redraw();
+    const r = window.handshake.visual();
+    return { during, treatment: r.treatment, losses: r.renderer.contextLosses, fallback: r.fallback, segments: r.renderer.segments };
+  });
+  check('a lost WebGL context is survived: the session goes on and the picture returns', lost === null || (lost.treatment === 'afterimage' && lost.losses === 1 && lost.fallback === null && lost.segments > 0), JSON.stringify(lost));
+  check('no console errors (afterimage)', errors.length === 0 && p2.errors.length === 0, [...errors, ...p2.errors].join(' | '));
+
+  // Settings from the address; the classic picture; reduced motion.
+  const classic = await open('?seed=5&renderer=classic');
+  await begin(classic.page);
+  v = await classic.page.evaluate(() => window.handshake.visual());
+  check('?renderer=classic gives the Canvas 2D picture and never creates a WebGL context', v.treatment === 'classic' && /2d/i.test(v.renderer.backend) && !(await classic.page.evaluate(() => !document.getElementById('stage-gl').hidden)), v.renderer.backend);
+  const reduced = await open('?seed=5&renderer=afterimage&quality=low', undefined, { reducedMotion: 'reduce' });
+  await begin(reduced.page);
+  v = await reduced.page.evaluate(() => window.handshake.visual());
+  check('the system’s reduced-motion setting is honoured, and ?quality=low is used', v.treatment === 'afterimage' && v.reducedMotion === true && v.qualityInUse === 'low', `${v.qualityInUse}, reduced ${v.reducedMotion}`);
+  check('no console errors (classic, reduced)', classic.errors.length === 0 && reduced.errors.length === 0, [...classic.errors, ...reduced.errors].join(' | '));
+
+  // No WebGL2: the instrument must still be there.
+  const none = await open('?seed=5', undefined, { init: () => { const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === 'webgl2' ? null : real.call(this, kind, ...rest); }; } });
+  await begin(none.page);
+  const p = await point(none.page, 6);
+  await none.page.mouse.click(p.x, p.y); await none.page.waitForTimeout(300);
+  v = await none.page.evaluate(() => window.handshake.visual());
+  const played = await state(none.page);
+  check('without WebGL2 the classic picture takes over, says why, and the instrument plays', v.treatment === 'classic' && typeof v.fallback === 'string' && v.fallback.length > 10 && played.human.length === 1 && none.errors.length === 0, `${v.fallback} ${none.errors.join(' | ')}`);
+
+  // The demonstration link.
+  const demo = await open('?demo=afterimage');
+  const idle = await demo.page.evaluate(() => window.__handshake.controller.sim.tick);
+  await begin(demo.page); await demo.page.waitForTimeout(600);
+  const playing = await demo.page.evaluate(() => { const c = window.__handshake.controller; return { mode: c.mode, tick: c.sim.tick, marks: window.handshake.marks().length }; });
+  check('?demo=afterimage waits for the opening touch, then replays the demonstration', idle === 0 && playing.mode === 'replay' && playing.tick > 20 && playing.marks >= 6, JSON.stringify(playing));
+
+  // Blind sessions: the experimental policy, whatever the settings say.
+  const rows = [];
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    const b = await open(`?condition=blind&seed=${seed}&visual=theatrical&renderer=afterimage&quality=low`);
+    await begin(b.page);
+    await b.page.evaluate(() => window.__handshake.stage.set('policy', 'theatrical'));
+    const peaks = { intended: 0, abandoned: 0, alternatives: 0, expectations: 0, recalled: 0, lineage: 0, debris: 0 };
+    let policy = '';
+    for (let round = 0; round < 6; round++) {
+      await b.page.evaluate(() => window.handshake.play([4, 7, 9, 7], { gap: 0.16 }));
+      for (let step = 0; step < 8; step++) {
+        const r = await b.page.evaluate(async () => { await window.handshake.advance(0.25); window.__handshake.redraw(); const x = window.handshake.visual(); return { policy: x.policy, tally: x.tally, census: x.census, keys: Object.keys(x).sort().join(',') }; });
+        policy = r.policy;
+        for (const k of Object.keys(peaks)) peaks[k] = Math.max(peaks[k], r.tally[k] ?? 0);
+        peaks.intended = Math.max(peaks.intended, r.census.intended, r.census.abandoned, r.census.considered, r.census.anticipating, r.census.plans.length);
+        rows.keys = r.keys;
+      }
+    }
+    const kind = await b.page.evaluate(() => window.__handshake.controller.sim.config.counterpart.kind);
+    const panel = await b.page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'o' })); return document.getElementById('observatory').innerText; });
+    rows.push({ kind, policy, withheld: Object.values(peaks).every((x) => x === 0), sealed: !/Radius is time|intended|given up/.test(panel) });
+  }
+  const kinds = [...new Set(rows.map((r) => r.kind))];
+  check('in blind sessions the picture reads actions only — no intention, alternative, expectation, recall or abandonment is ever drawn — whatever the counterpart and whatever the settings', rows.every((r) => r.policy === 'experimental' && r.withheld && r.sealed) && kinds.includes('adaptive') && kinds.length >= 3, `${rows.length} sessions: ${rows.map((r) => r.kind).join(', ')}`);
+});
 
 await browser.close();
 await site.close();

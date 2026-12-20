@@ -6,7 +6,12 @@
 //   unset                        Playwright's Chromium if it is installed, otherwise installed Chrome
 import { chromium } from 'playwright-core';
 
-const ARGS = ['--autoplay-policy=no-user-gesture-required'];
+//   HANDSHAKE_SOFTWARE_GL=1      draw WebGL with the software rasteriser even where there is a GPU: what a CI
+//                                runner does, reproduced locally. Pictures are the same; timings mean nothing.
+//
+// A machine with no GPU (CI) needs Chromium's software rasteriser for WebGL, which recent Chromium only uses
+// when told it may (--enable-unsafe-swiftshader). Where there is a GPU the flag changes nothing.
+const ARGS = ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', ...(process.env.HANDSHAKE_SOFTWARE_GL ? ['--use-angle=swiftshader', '--use-gl=angle'] : [])];
 
 export async function launchBrowser() {
   const wanted = process.env.HANDSHAKE_BROWSER;

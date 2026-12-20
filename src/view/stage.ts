@@ -128,6 +128,8 @@ export class Stage {
   private readonly adaptations: string[] = [];
   private dock = 0;
   private lostSince = 0;
+  /** The treatment was chosen by name (address or interface), not merely defaulted to. */
+  private asked = false;
   private readonly reduceQuery: MediaQueryList | null;
   private readonly frame: FrameInput;
 
@@ -139,6 +141,7 @@ export class Stage {
     private readonly pinned: Partial<Record<keyof VisualSettings, true>> = {},
   ) {
     this.settings = { ...settings };
+    this.asked = pinned.treatment === true;
     this.classic = new Renderer(canvas2d, reedCount);
     this.ctx2d = canvas2d.getContext('2d') as CanvasRenderingContext2D;
     this.reduceQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -174,7 +177,17 @@ export class Stage {
   private apply(): void {
     if (this.settings.treatment === 'afterimage' && !this.afterimage && !this.fallback) {
       try {
-        this.afterimage = new AfterimageRenderer(this.canvasGl, this.reedCount, this.quality);
+        const made = new AfterimageRenderer(this.canvasGl, this.reedCount, this.quality);
+        if (made.software && !this.asked) {
+          // Without hardware acceleration every pass is computed on the CPU: the picture would be correct and
+          // slow. The classic picture is the better instrument there, unless Afterimage is asked for by name.
+          const backend = made.stats().backend;
+          made.dispose();
+          this.fallback = `WebGL is drawn in software here (${backend.replace('WebGL2 · ', '')}); using the classic treatment, which is faster without a GPU. Choosing Afterimage shows it anyway, at low quality`;
+        } else {
+          this.afterimage = made;
+          if (made.software) this.autoQuality = 'low';
+        }
       } catch (error) {
         this.fallback = `${error instanceof Error ? error.message : String(error)}; using the classic treatment`;
       }
@@ -204,6 +217,7 @@ export class Stage {
     if (!(key in clean)) return;
     delete this.pinned[key];
     this.settings = { ...this.settings, ...clean };
+    if (key === 'treatment') this.asked = true;
     if (key === 'treatment' && value === 'afterimage' && this.fallback && this.lostSince === 0) {
       // Asked for again: try once more rather than insisting on an old failure.
       this.fallback = null;

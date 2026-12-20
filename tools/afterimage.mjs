@@ -7,8 +7,8 @@
 //   … --width 390 --height 844 --scale 3                          a phone-sized viewport
 //   … --url http://localhost:5173/                                a running dev server instead of dist/
 //   … --zoom 0.6                                                  also save the middle (±0.6 radii) of each picture
-//   … --gpu                                                       ask for the machine's GPU (headless Chromium otherwise
-//                                                                 draws WebGL in software: correct pictures, meaningless timings)
+//   … --gpu                                                       insist on the machine's GPU through Metal (macOS). Usually unnecessary:
+//                                                                 report.json names what drew the pictures either way.
 //
 // Each picture is reached the way a viewer would reach it: seek to one second
 // before, then advance tick by tick drawing every step, so the feedback trail
@@ -32,7 +32,8 @@ const demo = args.demo ?? 'afterimage';
 const site = await target(args.url);
 mkdirSync(out, { recursive: true });
 
-const q = new URLSearchParams({ quality: args.quality ?? 'high' });
+// Afterimage is asked for by name, so that it is drawn even where WebGL is software (where it is not the default).
+const q = new URLSearchParams({ quality: args.quality ?? 'high', renderer: 'afterimage' });
 for (const key of ['renderer', 'visual', 'motion']) if (args[key]) q.set(key, args[key]);
 
 const browser = args.gpu
