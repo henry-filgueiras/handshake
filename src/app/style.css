@@ -569,3 +569,352 @@ body {
 #begin[hidden] {
   display: none;
 }
+
+/* ---------------------------------------------------------- ghost twin ---
+   The Ghost comparison is a view of the observatory panel. Colours are
+   semantic and stable: amber = the participant, teal = the Original, one
+   fixed colour per variant, white = "differs", lilac = marks. */
+#observatory [hidden] {
+  display: none !important;
+}
+#observatory.ghosting {
+  width: min(820px, 58vw);
+}
+@media (max-width: 900px) {
+  #observatory.ghosting {
+    width: 100vw;
+  }
+}
+.obs-views {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+#observatory .obs-views button {
+  border: 0;
+  border-radius: 0;
+  padding: 3px 10px;
+  color: var(--dim);
+}
+#observatory .obs-views button.on {
+  color: var(--bg);
+  background: var(--teal);
+}
+.ghost {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.ghost-source {
+  padding: 8px 14px 0;
+}
+.ghost-source p {
+  margin: 0 0 4px;
+}
+.ghost-load {
+  float: right;
+  font-size: 10px;
+}
+#observatory .ghost-load button {
+  padding: 1px 6px;
+  font-size: 10px;
+}
+.ghost-problem {
+  color: var(--amber);
+}
+.ghost-chips {
+  padding: 4px 14px 2px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ghost-chosen {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#observatory .ghost-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px 4px 5px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--dim);
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+#observatory .ghost-chip.compared {
+  color: var(--bone);
+}
+#observatory .ghost-chip.heard {
+  border-color: var(--c);
+  color: #fff;
+  background: color-mix(in srgb, var(--c) 16%, transparent);
+}
+.ghost-chip .dot,
+.ghost-variant .dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c);
+  margin-right: 2px;
+}
+.ghost-chip small {
+  font: 10px var(--mono);
+  color: var(--dim);
+}
+.ghost-chip kbd,
+.ghost-body kbd {
+  font: 10px var(--mono);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0 4px;
+  color: var(--dim);
+}
+.ghost-more summary {
+  cursor: pointer;
+  color: var(--dim);
+  padding: 4px 0;
+  font-size: 11px;
+}
+.ghost-more > div {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 4px 0;
+}
+.ghost-more p {
+  margin: 2px 0 4px;
+  font-size: 10px;
+}
+#observatory .ghost-add {
+  border-color: color-mix(in srgb, var(--c, #c4d0d8) 45%, transparent);
+  font-size: 10px;
+}
+.ghost-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 14px;
+  flex-wrap: wrap;
+}
+#observatory .ghost-play {
+  min-width: 34px;
+  font-size: 13px;
+}
+.ghost-time {
+  min-width: 96px;
+}
+.ghost-sep {
+  width: 1px;
+  align-self: stretch;
+  background: var(--line);
+  margin: 0 3px;
+}
+#observatory .ghost-bar button.muted {
+  text-decoration: line-through;
+  color: var(--dim);
+}
+.ghost-canvases {
+  padding: 0 14px;
+}
+.ghost-lanes,
+.ghost-overview {
+  display: block;
+  width: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+.ghost-overview {
+  margin-top: 4px;
+  cursor: pointer;
+}
+.ghost-headline {
+  padding: 4px 14px 2px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ghost-headline p {
+  margin: 2px 0;
+  max-width: 78ch;
+}
+.ghost-headline .ghost-caveat,
+.ghost-caveat {
+  font-size: 11px;
+  color: var(--dim);
+}
+.ghost-body h3 {
+  margin: 4px 0 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.ghost-body h4 {
+  margin: 14px 0 4px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+.ghost-body p {
+  max-width: 78ch;
+  margin: 4px 0;
+}
+.ghost-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.ghost-cols h4 {
+  margin-top: 4px;
+}
+.obs-table tr.differs td {
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+}
+.ghost-landmarks td:nth-child(2) {
+  text-align: left;
+  color: var(--bone);
+}
+.ghost-replace label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 12px;
+  font-size: 11px;
+}
+.ghost-changed {
+  color: #fff;
+  border-left: 2px solid #fff;
+  padding-left: 8px;
+}
+.ghost-limits {
+  margin: 4px 0;
+  padding-left: 18px;
+  color: var(--dim);
+  font-size: 11px;
+  max-width: 80ch;
+}
+.ghost-limits li {
+  margin: 3px 0;
+}
+.ghost-variant {
+  border-left: 2px solid var(--c);
+  padding: 0 0 0 10px;
+  margin: 10px 0;
+}
+.ghost-variant h4 {
+  margin: 0 0 2px;
+}
+.ghost-body details {
+  margin: 8px 0;
+}
+.ghost-body summary {
+  cursor: pointer;
+  color: var(--dim);
+}
+
+/* ------------------------------------------------------------ keylight ---
+   What the keyboard can do from here. Hidden until asked for. */
+#keylight {
+  position: fixed;
+  left: 56px;
+  right: calc(var(--dock, 0px) + 14px);
+  bottom: max(12px, env(safe-area-inset-bottom));
+  z-index: 7;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 7px 10px;
+  background: rgba(10, 14, 18, 0.86);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: 11px var(--sans);
+  color: var(--bone);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+#keylight[hidden] {
+  display: none;
+}
+.kl-title {
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--dim);
+  flex-basis: 100%;
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}
+.kl-notice {
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--amber);
+}
+.kl-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding-right: 10px;
+  border-right: 1px solid var(--line);
+}
+.kl-group:last-child {
+  border-right: 0;
+}
+.kl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--bone);
+  font: inherit;
+  padding: 2px 5px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.25s, opacity 0.15s;
+}
+.kl-chip:hover {
+  background: rgba(196, 208, 216, 0.08);
+}
+.kl-chip kbd {
+  font: 10px var(--mono);
+  min-width: 14px;
+  text-align: center;
+  border: 1px solid rgba(196, 208, 216, 0.3);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  padding: 0 4px;
+  color: #fff;
+}
+.kl-chip small {
+  font: 10px var(--mono);
+  color: var(--dim);
+}
+.kl-chip.off {
+  opacity: 0.32;
+  cursor: default;
+}
+.kl-chip.recent {
+  background: rgba(104, 226, 200, 0.22);
+}
+#keylight.shift .kl-chip:not(.shifted) {
+  opacity: 0.25;
+}
+#keylight.shift .kl-chip.shifted kbd {
+  border-color: var(--teal);
+  color: var(--teal);
+}
+@media (max-width: 900px) {
+  #keylight {
+    left: 8px;
+    right: 8px;
+    bottom: auto;
+    top: 8px;
+  }
+}

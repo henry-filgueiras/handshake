@@ -118,7 +118,7 @@ export function renderDecision(index: LogIndex, decisionId: number, siteCount: n
         .map((c) => `<tr class="${c.similarity >= interp.trace.matchThreshold ? 'chosen' : ''}"><td>#${c.motifId}</td><td>${f2(c.similarity)}</td></tr>`)
         .join('');
       out.push(
-        `<p>Compared with memory (match ≥ ${f2(interp.trace.matchThreshold)}): taken as <b>${interp.trace.context}</b> — ${interp.trace.created ? `stored as new motif #${interp.trace.motifId}` : `recognised as motif #${interp.trace.motifId}`}${interp.trace.evictedMotifId !== null ? `; motif #${interp.trace.evictedMotifId} was forgotten to make room` : ''}.</p><table class="obs-table narrow"><thead><tr><th>motif</th><th>similarity</th></tr></thead><tbody>${rows}</tbody></table>`,
+        `<p>Compared with memory (match ≥ ${f2(interp.trace.matchThreshold)}): taken as <b>${interp.trace.context}</b> — ${interp.trace.created ? `stored as new motif #${interp.trace.motifId}` : interp.trace.motifId === null ? 'like nothing in memory, and not stored (the motif store is held still)' : `recognised as motif #${interp.trace.motifId}`}${interp.trace.evictedMotifId !== null ? `; motif #${interp.trace.evictedMotifId} was forgotten to make room` : ''}.</p><table class="obs-table narrow"><thead><tr><th>motif</th><th>similarity</th></tr></thead><tbody>${rows}</tbody></table>`,
       );
     }
   } else {

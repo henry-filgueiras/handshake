@@ -449,7 +449,201 @@ await section('marking while playing', async () => {
   check('no console errors (marking)', errors.length === 0, errors.join(' | '));
 });
 
-// 10. Hosting ------------------------------------------------------------------
+// 10. Ghost Twin ---------------------------------------------------------------
+await section('ghost twin', async () => {
+  const { page, errors } = await open('?seed=7');
+  await begin(page);
+  await page.evaluate(() => window.handshake.load('turn-taking'));
+  const gv = () => page.evaluate(() => window.handshake.ghostView());
+  const key = async (k, wait = 60) => { await page.keyboard.press(k); await page.waitForTimeout(wait); };
+  await key('o', 200); await key('g', 500);
+  let v = await gv();
+  check('G opens the Ghost comparison on the recording under review: Original and Frozen policy values', v.open && v.ready && v.variants.join() === 'original,frozen-policy' && v.reference === 'original', JSON.stringify({ ready: v.ready, problem: v.problem, variants: v.variants }));
+  check('it opens paused just before the first clearly different note', !v.playing && v.firstDivergenceSeconds === 42.7 && Math.abs(v.seconds - 41.2) < 0.02, `first ${v.firstDivergenceSeconds}s, playhead ${v.seconds}s`);
+  const painted = await page.evaluate(() => { const c = document.querySelector('.ghost-lanes'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return { n, w: c.width, h: c.height, text: document.querySelector('.ghost-headline').innerText }; });
+  check('the lanes are drawn and the summary says in words when the twins part', painted.n > 2000 && /0:42\.70/.test(painted.text) && /alternate history/i.test(painted.text), `${painted.n} px of ${painted.w}×${painted.h}`);
+  const sessionTick = await page.evaluate(() => window.__handshake.controller.sim.tick);
+
+  await key('Space', 1500);
+  v = await gv();
+  check('Space plays: the playhead follows the audio clock', v.playing && v.seconds > 42.2 && v.seconds < 43.3, `${v.seconds}s after 1.5 s`);
+  const voices = await page.evaluate(() => window.__handshake.voices());
+  check('notes are sounding through the instrument\'s audio', voices > 0, `${voices} voices`);
+  await key('2');
+  let w = await gv();
+  check('2 switches the ear to the other twin without moving the playhead', w.hearing.join() === 'frozen-policy' && w.mix.tracks[0].common === 0 && w.mix.tracks[1].common === 1 && w.playing && w.seconds >= v.seconds && w.seconds - v.seconds < 0.6, JSON.stringify(w.mix.tracks));
+  await key('x'); w = await gv();
+  check('X switches back', w.hearing.join() === 'original' && w.mix.tracks[0].common === 1 && w.mix.tracks[1].common === 0);
+  await key('s'); w = await gv();
+  check('S puts one twin on each side, both turned down', w.mode === 'split' && w.mix.tracks[0].pan < -0.5 && w.mix.tracks[1].pan > 0.5 && w.mix.tracks[0].common < 1 && w.mix.tracks[0].common === w.mix.tracks[1].common, JSON.stringify(w.mix.tracks));
+  await key('u'); w = await gv();
+  check('U leaves only the notes without a partner', w.mode === 'difference' && w.mix.tracks.every((t) => t.common === 0 && t.own > 0), JSON.stringify(w.mix.tracks));
+  await key('u'); await key('h'); w = await gv();
+  check('H mutes the shared human performance', w.mode === 'solo' && w.humanMuted && w.mix.human === 0);
+  await key('h');
+  await key('d', 120); w = await gv();
+  check('D returns to just before where they part', Math.abs(w.seconds - 41.2) < 0.5, `${w.seconds}s`);
+  await key('.', 120); const next = await gv();
+  await key('.', 120); const next2 = await gv();
+  await key(',', 120); const back = await gv();
+  check('. and , walk the stretches that differ', Math.abs(next.seconds - (v.divergences[1] - 1.5)) < 0.5 && Math.abs(next2.seconds - (v.divergences[2] - 1.5)) < 0.5 && Math.abs(back.seconds - (v.divergences[1] - 1.5)) < 0.6, `${next.seconds} → ${next2.seconds} → ${back.seconds}; passages at ${v.divergences.slice(0, 4).join(', ')}`);
+  await key('l', 100); const looped = await gv();
+  await page.waitForTimeout(1200); const inLoop = await gv();
+  check('L loops the passage under the playhead', looped.loop && inLoop.playing && inLoop.seconds >= looped.loop.from - 0.05 && inLoop.seconds <= looped.loop.to + 0.05, JSON.stringify(looped.loop));
+  await key('l');
+
+  // Acceptance 8: hammer the transport and listening controls, then see what is left behind.
+  const before = await page.evaluate(() => window.handshake.ghost().observations.twins.map((t) => t.digest));
+  const moves = ['ArrowLeft', 'ArrowRight', 'x', 's', 'u', '1', '2', 'l', '.', ',', 'd', 'h', 'Shift+ArrowRight', 'Shift+ArrowLeft', 'Space', 'Space'];
+  let seed = 11;
+  for (let i = 0; i < 160; i++) { seed = (seed * 48271) % 2147483647; await page.keyboard.press(moves[seed % moves.length]); if (i % 8 === 0) await page.waitForTimeout(40); }
+  await page.waitForTimeout(300);
+  const peak = await page.evaluate(() => window.__handshake.voices());
+  v = await gv();
+  if (v.playing) await key('Space');
+  await page.waitForTimeout(2500);
+  const after = await page.evaluate(() => ({ voices: window.__handshake.voices(), digests: window.handshake.ghost().observations.twins.map((t) => t.digest), tick: window.__handshake.controller.sim.tick, verify: window.handshake.verify().status, view: window.handshake.ghostView() }));
+  check('after 160 rapid seeks, loops and switches and a pause, no voice is left sounding', after.voices === 0, `${peak} voices in the thick of it, ${after.voices} two and a half seconds after pausing`);
+  check('…the twins are what they were, and the session under review has not moved', after.digests.join() === before.join() && after.tick === sessionTick && /reproduced$/.test(after.verify), `${after.digests.join(' ')} · session tick ${after.tick} · ${after.verify}`);
+  if (after.view.loop) await key('l');
+  if (after.view.mode !== 'solo') await key(after.view.mode === 'split' ? 's' : 'u');
+  if (after.view.humanMuted) await key('h');
+
+  await page.click('.ghost-more summary'); await page.click('.ghost-more [data-variant="redraw"]'); await page.waitForTimeout(300);
+  await key('3'); v = await gv();
+  check('a third twin can be added and heard: the dice-only control', v.variants.join() === 'original,frozen-policy,redraw' && v.hearing.join() === 'redraw' && v.compared === 'redraw', JSON.stringify(v.variants));
+  await key('d', 100); await key('Enter', 250);
+  const evidence = await page.evaluate(() => ({ tab: window.handshake.ghostView().tab, text: document.querySelector('.ghost-body').innerText }));
+  check('Enter opens the evidence for the decision at the playhead, with its local counterfactual', evidence.tab === 'decision' && /Local counterfactual/i.test(evidence.text) && /same random draw/i.test(evidence.text), evidence.text.slice(0, 90).replace(/\n/g, ' '));
+  const recipe = await page.evaluate(() => {
+    const file = window.handshake.ghost({ variants: ['original', 'frozen-policy', 'no-conventions', 'redraw'] });
+    const recording = window.handshake.exportRecording();
+    const again = window.__handshake.lab.ghost.verifyComparison(JSON.parse(JSON.stringify(file)), recording);
+    const tampered = JSON.parse(JSON.stringify(file)); tampered.observations.twins[1].digest = '00000000';
+    return { format: file.format, bytes: JSON.stringify(file).length, recordingBytes: JSON.stringify(recording).length, embedded: file.source.recording != null, ok: again.ok, failed: again.checks.filter((c) => !c.ok).map((c) => c.name), tamperedOk: window.__handshake.lab.ghost.verifyComparison(tampered, recording).ok, caveats: file.caveats.length, landmark: file.derived?.pairs?.[0]?.landmarks?.find((l) => l.kind === 'audible')?.seconds };
+  });
+  check('handshake.ghost() returns a recipe that can be re-made from the recording, and a tampered one is caught', recipe.format === 'handshake-comparison' && recipe.ok && !recipe.tamperedOk && !recipe.embedded && recipe.caveats > 3, JSON.stringify(recipe));
+  const cf = await page.evaluate(() => window.handshake.counterfactual({ atSeconds: 41.8 }));
+  check('handshake.counterfactual() recomputes one recorded decision with the same draw', cf.computable && cf.selfCheck && cf.changed === true && cf.recorded.strategy === 'extend' && cf.counterfactual.strategy === 'vary', JSON.stringify({ at: cf.atSeconds, recorded: cf.recorded?.strategy, counterfactual: cf.counterfactual?.strategy }));
+  if (shots) await page.screenshot({ path: `${shots}/ghost-twin.png` });
+
+  await key('g', 300);
+  const left = await page.evaluate(() => ({ view: window.handshake.ghostView(), contexts: window.handshake.commands().map((c) => c.context), tick: window.__handshake.controller.sim.tick, obs: window.__handshake.observatory.view }));
+  check('G returns to the session view, where the session is as it was left', !left.view.open && left.obs === 'session' && left.contexts.includes('session') && !left.contexts.includes('ghost') && left.tick === sessionTick);
+
+  // A session there is nothing to compare: say so instead of failing.
+  await page.evaluate(() => window.handshake.start({ condition: 'echo', seed: 2 }));
+  await page.evaluate(() => window.handshake.perturb([3, 5, 7], { listen: 4 }));
+  await key('g', 300);
+  const none = await page.evaluate(() => ({ view: window.handshake.ghostView(), text: document.querySelector('.ghost-source').innerText, api: (() => { try { window.handshake.ghost(); return 'ran'; } catch (e) { return e.message; } })() }));
+  check('a session without the adaptive organism is declined with a reason, in the panel and in the API', none.view.open && !none.view.ready && /adaptive/i.test(none.view.problem) && /adaptive/i.test(none.text) && /adaptive/i.test(none.api), none.view.problem);
+  await page.click('.ghost-source [data-fixture*="interruption"]'); await page.waitForTimeout(500);
+  v = await gv();
+  check('a bundled recording can be opened from there', v.ready && v.firstDivergenceSeconds > 0, `first difference at ${v.firstDivergenceSeconds}s`);
+  check('no console errors (ghost twin)', errors.length === 0, errors.join(' | '));
+});
+
+// 11. Keylight -----------------------------------------------------------------
+await section('keylight', async () => {
+  const { page, errors } = await open('?seed=3');
+  const commands = () => page.evaluate(() => window.handshake.commands());
+  const strip = () => page.evaluate(() => { const el = document.getElementById('keylight'); return { hidden: el.hidden, shift: el.classList.contains('shift'), chips: [...el.querySelectorAll('[data-id]')].map((c) => ({ id: c.dataset.id, off: c.classList.contains('off'), text: c.querySelector('span').textContent })), notice: el.querySelector('.kl-notice')?.textContent ?? null }; });
+  const key = async (k, wait = 80) => { await page.keyboard.press(k); await page.waitForTimeout(wait); };
+  await key('?');
+  check('before the session begins there are no commands and no overlay', (await commands()).length === 0 && (await strip()).hidden);
+  await begin(page);
+  await page.waitForTimeout(2600);
+  const words = await page.evaluate(() => document.body.innerText.trim());
+  let list = await commands();
+  check('while playing, the overlay stays out of sight and the page gains no words (only the faded introductory "touch" is in the document)', (await strip()).hidden && words === 'touch' && list.map((c) => c.id).join() === 'mark,observatory.toggle,keys.toggle,dismiss', JSON.stringify(words.slice(0, 40)));
+  await key('?', 150);
+  let s = await strip(); list = await commands();
+  const agree = (s, list) => { const shown = list.filter((c) => !c.shadowed && c.keys.length); return s.chips.length === shown.length && s.chips.every((chip, i) => chip.id === shown[i].id && chip.off === !shown[i].available && chip.text === shown[i].label); };
+  check('? pins the overlay; it shows exactly what handshake.commands() reports', !s.hidden && agree(s, list), s.chips.map((c) => c.id).join(' '));
+  await key('o', 250);
+  s = await strip(); list = await commands();
+  check('opening the Observatory changes the commands, and the overlay follows', agree(s, list) && list.some((c) => c.id === 'session.play') && list.find((c) => c.id === 'session.play').label === 'pause');
+  await key('Space', 150);
+  s = await strip(); list = await commands();
+  const mode = await page.evaluate(() => window.__handshake.controller.mode);
+  check('Space pauses, and its label becomes "play"', mode === 'paused' && list.find((c) => c.id === 'session.play').label === 'play' && s.chips.find((c) => c.id === 'session.play').text === 'play');
+
+  // Acceptance 9: what is shown agrees with what the keys do.
+  const branch = list.find((c) => c.id === 'session.branch');
+  await key('b', 150);
+  s = await strip();
+  const stillPaused = await page.evaluate(() => ({ mode: window.__handshake.controller.mode, branched: !!window.__handshake.controller.branchedFrom }));
+  check('a command shown as unavailable does nothing when its key is pressed, and says why', !branch.available && /reviewing/.test(branch.reason) && stillPaused.mode === 'paused' && !stillPaused.branched && s.notice === branch.reason, `${branch.reason} / ${s.notice}`);
+  const probe = await page.evaluate(async () => {
+    const h = window.__handshake; const rows = [];
+    const snap = () => JSON.stringify({ tick: h.controller.sim.tick, mode: h.controller.mode, follow: h.observatory.following, marks: h.controller.annotations.marks.length, view: h.observatory.view, open: h.observatory.open, pinned: h.keyOverlay.pinned });
+    for (const listed of window.handshake.commands()) {
+      // Availability is read again just before each key: an earlier key may have changed what is possible.
+      const c = window.handshake.commands().find((x) => x.id === listed.id);
+      if (!c) continue;
+      // Not probed: commands that would leave this view, and zooming (which changes only the timeline's scale).
+      if (['observatory.toggle', 'keys.toggle', 'dismiss', 'ghost.open', 'session.play', 'session.zoom.in', 'session.zoom.out'].includes(c.id) || c.shadowed) continue;
+      const before = snap();
+      const binding = c.keys[0]; const shift = binding.startsWith('Shift+'); const base = shift ? binding.slice(6) : binding;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: base === 'Space' ? ' ' : base, shiftKey: shift, bubbles: true }));
+      rows.push({ id: c.id, available: c.available, changed: snap() !== before });
+    }
+    return rows;
+  });
+  const wrong = probe.filter((r) => r.available !== r.changed);
+  check('every listed key changes something exactly when it is listed as available', probe.length >= 8 && wrong.length === 0, wrong.length ? JSON.stringify(wrong) : `${probe.length} commands: ${probe.filter((r) => r.available).length} available, ${probe.filter((r) => !r.available).length} not`);
+
+  const marks = () => page.evaluate(() => window.handshake.marks().length);
+  let n = await marks();
+  await page.keyboard.down('m'); await page.keyboard.down('m'); await page.keyboard.down('m'); await page.keyboard.up('m');
+  check('holding M marks once: commands repeat only if they ask to', (await marks()) === n + 1);
+  // (The probe above branched the session at its beginning; open a recording to have somewhere to go back from.)
+  await page.evaluate(() => window.handshake.load('turn-taking', 60));
+  const t0 = await page.evaluate(() => window.__handshake.controller.sim.tick);
+  await page.keyboard.down('ArrowLeft'); await page.keyboard.down('ArrowLeft'); await page.keyboard.down('ArrowLeft'); await page.keyboard.up('ArrowLeft');
+  const t1 = await page.evaluate(() => window.__handshake.controller.sim.tick);
+  check('holding ← repeats', t0 >= 300 && t0 - t1 === 300, `${t0} → ${t1}`);
+  n = await marks();
+  await key('Meta+m'); await key('Control+m'); await key('Alt+m');
+  check('⌘ / Ctrl / Alt combinations are left to the browser and the system', (await marks()) === n);
+  await page.click('#observatory [data-tab="session"]'); await page.waitForTimeout(200);
+  await page.focus('#observatory .obs-body input[type="number"]'); await page.keyboard.press('m'); await page.keyboard.press('Space');
+  const typed = await page.evaluate(() => ({ marks: window.handshake.marks().length, mode: window.__handshake.controller.mode }));
+  check('keys typed into a field are not commands', typed.marks === n && typed.mode === 'paused', JSON.stringify(typed));
+  await page.evaluate(() => document.activeElement.blur());
+  await page.click('#keylight [data-id="mark"]');
+  check('a key cap can be tapped instead (touch)', (await marks()) === n + 1);
+
+  await key('?', 120);
+  check('? again hides it', (await strip()).hidden);
+  await page.keyboard.down('Shift'); await page.waitForTimeout(550);
+  s = await strip();
+  check('holding Shift reveals the overlay and lights what Shift leads to', !s.hidden && s.shift && s.chips.some((c) => c.id === 'session.start'));
+  await page.keyboard.up('Shift'); await page.waitForTimeout(80);
+  check('…and letting go hides it again', (await strip()).hidden);
+  await page.keyboard.down('Shift'); await page.waitForTimeout(550);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur'))); await page.waitForTimeout(80);
+  check('a modifier held when the window loses focus is forgotten', (await strip()).hidden);
+  await page.keyboard.up('Shift');
+  check('no console errors (keylight)', errors.length === 0, errors.join(' | '));
+
+  // Hidden conditions: the listing must be the same whatever the counterpart is.
+  const listings = [];
+  const kinds = [];
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+    const b = await open(`?condition=blind&seed=${seed}`);
+    await begin(b.page);
+    await b.page.keyboard.press('?'); await b.page.keyboard.press('o'); await b.page.waitForTimeout(200);
+    await b.page.keyboard.press('g'); await b.page.keyboard.press('Space'); await b.page.waitForTimeout(100);
+    listings.push(await b.page.evaluate(() => JSON.stringify({ commands: window.handshake.commands().map(({ recent, ...c }) => c), strip: [...document.querySelectorAll('#keylight [data-id]')].map((c) => c.outerHTML.replace(/ recent/g, '')), ghost: window.handshake.ghostView(), api: (() => { try { window.handshake.ghost(); return 'ran'; } catch (e) { return e.message; } })(), panel: document.getElementById('observatory').innerText })));
+    kinds.push(await b.page.evaluate(() => window.__handshake.controller.sim.config.counterpart.kind));
+  }
+  const distinct = new Set(kinds).size;
+  const first = JSON.parse(listings[0]);
+  check('in blind sessions the commands, the overlay and the sealed panel are identical whatever the counterpart', new Set(listings).size === 1 && distinct >= 3 && first.ghost.sealed === true && /sealed/.test(first.api) && !first.commands.some((c) => c.context !== 'play'), `${listings.length} sessions over ${distinct} hidden conditions (${[...new Set(kinds)].join(', ')}); ${first.commands.length} commands`);
+});
+
+// 12. Hosting ------------------------------------------------------------------
 check(`every request stayed inside ${new URL(base).pathname} and succeeded`, strays.length === 0 && site.misses.length === 0, [...new Set([...strays, ...site.misses.map((m) => 'server 404: ' + m)])].slice(0, 6).join(' | '));
 
 await browser.close();

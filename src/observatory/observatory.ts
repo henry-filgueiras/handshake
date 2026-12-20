@@ -16,10 +16,12 @@ import { behaviourFingerprint } from '../core/fingerprint';
 import { buildIdentity, describeSim, SIM_IDENTITY } from '../core/identity';
 import { SIM_MANIFEST } from '../core/manifest';
 import { assess } from '../core/provenance';
-import { parseRecording, RECORDING_VERSION, replay, SUPPORTED_RECORDING_VERSIONS, type Recording } from '../core/recording';
+import { INTERVENTION_RECORDING_VERSION, parseRecording, RECORDING_VERSION, replay, SUPPORTED_RECORDING_VERSIONS, type Recording } from '../core/recording';
 import { buildAudit, stringifyAudit, stringifyRecording } from '../eval/audit';
 import type { SimEvent } from '../core/simulation';
 import { TICK_HZ } from '../core/time';
+import { GhostView } from '../ghost/view';
+import type { GhostSink } from '../ghost/player';
 import { clock, esc, f2, renderDecision, shapeGlyph } from './inspector';
 import { LogIndex } from './logIndex';
 import { Timeline } from './timeline';
@@ -45,12 +47,28 @@ const TABS: { key: Tab; label: string }[] = [
 export interface ObservatoryHooks {
   begin(request: SessionRequest): void;
   blindConditions: readonly CounterpartKind[];
+  /** A sink for the Ghost comparison's playback: the instrument's audio if there is any. */
+  makeSink(tracks: number): GhostSink & { dispose?(): void };
+  /** Invoke a Keylight command by id (buttons and keys share one model). */
+  invoke(commandId: string): void;
+  /** The key cap bound to a command, for tooltips. */
+  cap(commandId: string): string;
+  /** Show or hide the key overlay. */
+  toggleKeys(): void;
+  /** Put the instrument back as the session has it (after the Ghost comparison used it). */
+  restoreStage(): void;
 }
+
+/** What the panel is showing: the session and the organism's records, or the Ghost comparison. */
+export type ObservatoryView = 'session' | 'ghost';
 
 const REFRESH_EVERY_FRAMES = 15;
 
 export class Observatory {
   open = false;
+  view: ObservatoryView = 'session';
+  readonly ghost: GhostView;
+  private readonly ghostRoot = document.createElement('div');
   private readonly index = new LogIndex();
   private readonly timeline: Timeline;
   private tab: Tab = 'inspect';
@@ -94,6 +112,16 @@ export class Observatory {
     this.timeline.onSelectDecision = (id) => this.selectDecision(id);
     this.timeline.onSeek = (tick) => controller.seek(tick);
     this.timeline.marks = () => controller.annotations.marks;
+    this.ghostRoot.className = 'ghost';
+    this.ghost = new GhostView(this.ghostRoot, {
+      controller,
+      makeSink: (tracks) => hooks.makeSink(tracks),
+      invoke: (id) => hooks.invoke(id),
+      cap: (id) => hooks.cap(id),
+      download: (text, name) => this.download(text, name),
+      fixtures: FIXTURES,
+      loadText: (text) => this.loadText(text),
+    });
     controller.listen({
       marks: () => {
         this.dirty = true;
@@ -103,6 +131,8 @@ export class Observatory {
       },
       mode: () => {
         this.dirty = true;
+        // A blind session seals everything, the Ghost comparison included.
+        if (this.controller.blind && this.view === 'ghost') this.setView('session');
         if (this.open && this.sealed !== this.controller.blind) this.build();
       },
     });
@@ -121,8 +151,65 @@ export class Observatory {
     if (this.open) {
       this.built = false;
       this.build();
-    }
+      if (this.view === 'ghost' && !this.controller.blind) this.ghost.activate();
+    } else if (this.ghost.active) this.leaveGhost();
     this.onLayout(this.dockWidth());
+  }
+
+  /** Whether the Ghost comparison can be opened now, and if not, why. Never depends on a hidden condition. */
+  canGhost(): { ok: true } | { ok: false; reason: string } {
+    if (this.controller.mode === 'idle') return { ok: false, reason: 'no session yet' };
+    if (this.controller.blind) return { ok: false, reason: 'sealed until the session ends' };
+    return { ok: true };
+  }
+
+  setView(view: ObservatoryView): void {
+    if (view === 'ghost' && !this.canGhost().ok) return;
+    if (view === this.view && (view !== 'ghost' || this.ghost.active)) return;
+    this.view = view;
+    if (!this.open) {
+      if (view === 'ghost') this.toggle();
+      return;
+    }
+    if (view === 'ghost') this.ghost.activate();
+    else if (this.ghost.active) this.leaveGhost();
+    this.syncView();
+    this.onLayout(this.dockWidth());
+  }
+
+  private leaveGhost(): void {
+    this.ghost.deactivate();
+    this.hooks.restoreStage();
+  }
+
+  private syncView(): void {
+    const ghost = this.view === 'ghost' && !this.sealed;
+    this.root.classList.toggle('ghosting', ghost);
+    for (const b of Array.from(this.root.querySelectorAll('[data-view]'))) b.classList.toggle('on', (b as HTMLElement).dataset.view === this.view);
+    for (const el of Array.from(this.root.querySelectorAll('.obs-session-only'))) (el as HTMLElement).hidden = ghost;
+    this.ghostRoot.hidden = !ghost;
+    this.dirty = true;
+  }
+
+  /** The transport and timeline actions of the session view, for Keylight commands. */
+  act(action: string): void {
+    if (!this.built || this.view !== 'session') return;
+    this.onBar(action);
+  }
+
+  /** Whether the session view's transport is on screen (Observatory open, not sealed, not showing the Ghost comparison). */
+  get sessionShown(): boolean {
+    return this.open && this.built && !this.sealed && this.view === 'session';
+  }
+
+  get following(): boolean {
+    return this.timeline.follow;
+  }
+
+  /** Whether "play" can do anything from here. */
+  canPlay(): boolean {
+    const c = this.controller;
+    return !(c.mode === 'paused' && c.ended && (!c.source || c.sim.tick >= c.source.endTick));
   }
 
   attentionReed(): number | null {
@@ -167,6 +254,10 @@ export class Observatory {
     this.perf = { fps, voices };
     if (this.controller.blind) return;
     if (!this.built) this.build();
+    if (this.view === 'ghost') {
+      this.ghost.frame();
+      return;
+    }
     this.index.sync(this.activeLog());
     const c = this.controller;
     this.timeline.draw(c.sim.tick);
@@ -193,20 +284,23 @@ export class Observatory {
         if (act === 'end') c.end();
         else if (act === 'close') this.toggle();
       };
+      this.root.classList.remove('ghosting');
       return;
     }
     this.root.onclick = null;
     this.root.innerHTML = `
       <div class="obs-head">
         <h2>Observatory</h2>
-        <span class="obs-badge" data-el="badge"></span>
-        <span class="obs-mono" data-el="time"></span>
-        <span class="obs-badge caveat" data-el="caveat" hidden></span>
+        <span class="obs-views"><button data-view="session" title="The session and the organism's own records">Session</button><button data-view="ghost" title="Ghost Twin: replay this performance to differently built counterparts, and listen (G)">Ghost twin</button></span>
+        <span class="obs-badge obs-session-only" data-el="badge"></span>
+        <span class="obs-mono obs-session-only" data-el="time"></span>
+        <span class="obs-badge caveat obs-session-only" data-el="caveat" hidden></span>
         <span class="obs-spacer"></span>
         <span class="obs-mono obs-dim" data-el="condition"></span>
+        <button data-do="keys" title="Show what the keyboard can do here (?)">keys</button>
         <button data-do="close" title="Close (O or Esc)">×</button>
       </div>
-      <div class="obs-bar">
+      <div class="obs-bar obs-session-only">
         <button data-do="start" title="Seek to the beginning">⏮</button>
         <button data-do="play" data-el="play" title="Space"></button>
         <button data-do="step1" title="Advance one tick (10 ms)">+1</button>
@@ -221,10 +315,11 @@ export class Observatory {
         <button data-do="zoomout" title="Zoom out">−</button>
         <button data-do="follow" data-el="follow" title="Keep the cursor in view">follow</button>
       </div>
-      <div class="obs-timeline-wrap"></div>
-      <div class="obs-hint">click: inspect nearest decision · double-click: seek there · drag: pan · scroll: zoom · strip below: whole session</div>
-      <div class="obs-tabs" data-el="tabs">${TABS.map((t) => `<button data-tab="${t.key}">${t.label}</button>`).join('')}</div>
-      <div class="obs-body" data-el="body"></div>`;
+      <div class="obs-timeline-wrap obs-session-only"></div>
+      <div class="obs-hint obs-session-only">click: inspect nearest decision · double-click: seek there · drag: pan · scroll: zoom · strip below: whole session</div>
+      <div class="obs-tabs obs-session-only" data-el="tabs">${TABS.map((t) => `<button data-tab="${t.key}">${t.label}</button>`).join('')}</div>
+      <div class="obs-body obs-session-only" data-el="body"></div>`;
+    this.root.appendChild(this.ghostRoot);
     const el = <T extends HTMLElement>(name: string): T => this.root.querySelector(`[data-el="${name}"]`) as T;
     const wrap = this.root.querySelector('.obs-timeline-wrap') as HTMLElement;
     wrap.appendChild(this.timeline.canvas);
@@ -252,7 +347,10 @@ export class Observatory {
     this.els.speed.addEventListener('change', () => c.setRate(Number(this.els.speed.value)));
     this.root.querySelector('.obs-bar')?.addEventListener('click', (e) => this.onBar((e.target as HTMLElement).dataset.do));
     this.root.querySelector('.obs-head')?.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).dataset.do === 'close') this.toggle();
+      const d = (e.target as HTMLElement).dataset;
+      if (d.do === 'close') this.toggle();
+      else if (d.do === 'keys') this.hooks.toggleKeys();
+      else if (d.view) this.setView(d.view as ObservatoryView);
     });
     this.els.tabs.addEventListener('click', (e) => {
       const tab = (e.target as HTMLElement).dataset.tab as Tab | undefined;
@@ -268,6 +366,7 @@ export class Observatory {
     this.dirty = true;
     this.syncTabs();
     this.syncHeader();
+    this.syncView();
   }
 
   private onBar(action: string | undefined): void {
@@ -321,7 +420,7 @@ export class Observatory {
     const reviewing = c.source !== null;
     const label = c.mode === 'live' ? 'live' : c.mode === 'replay' ? 'replay' : c.ended ? 'ended' : 'paused';
     this.els.badge.textContent = label + (c.branchedFrom && c.mode === 'live' ? ' · branch' : '');
-    this.els.badge.className = `obs-badge ${c.mode}`;
+    this.els.badge.className = `obs-badge obs-session-only ${c.mode}`;
     const end = reviewing ? ` / ${clock(c.source!.endTick)}` : '';
     this.els.time.textContent = `${clock(c.sim.tick)}${end}  ·  tick ${c.sim.tick}`;
     const cfg = c.sim.config;
@@ -563,7 +662,7 @@ export class Observatory {
       case 'phrase':
         return `${t.who} phrase #${t.phraseId}: sites ${t.notes.map((n) => n.site).join(' ')} (${t.closedBy})`;
       case 'interpret':
-        return `phrase #${t.phraseId} → ${t.context}, motif #${t.motifId}${t.created ? ' (new)' : ''}; best ${t.candidates[0] ? `#${t.candidates[0].motifId} ${f2(t.candidates[0].similarity)}` : '—'}`;
+        return `phrase #${t.phraseId} → ${t.context}, ${t.motifId === null ? 'not stored' : `motif #${t.motifId}`}${t.created ? ' (new)' : ''}; best ${t.candidates[0] ? `#${t.candidates[0].motifId} ${f2(t.candidates[0].similarity)}` : '—'}`;
       case 'frame':
         return `${t.evidence}: ${FRAME_NAMES.map((f) => `${f} ${f2(t.after[f])}`).join(' ')}`;
       case 'percept':
@@ -623,7 +722,7 @@ export class Observatory {
         <tr><td>simulation behaviour</td><td>version ${SIM_IDENTITY.behaviour}</td></tr>
         <tr><td>parameters</td><td>${SIM_IDENTITY.params}</td></tr>
         <tr><td>behaviour fingerprint (reference)</td><td>${reference ? reference.fingerprint : 'none'}</td></tr>
-        <tr><td>recording schema</td><td>writes ${RECORDING_VERSION} · reads ${SUPPORTED_RECORDING_VERSIONS.join(', ')}</td></tr>
+        <tr><td>recording schema</td><td>writes ${RECORDING_VERSION} (${INTERVENTION_RECORDING_VERSION} for a counterpart with interventions) · reads ${SUPPORTED_RECORDING_VERSIONS.join(', ')}</td></tr>
         <tr><td>logical clock</td><td>${SIM_IDENTITY.tickHz} ticks per second</td></tr>
       </tbody></table>
       <p><button data-do="selfcheck" title="Run the reference battery in this browser and compare with the manifest">self-check this browser</button> <span class="obs-mono">${esc(this.selfCheckText)}</span></p>

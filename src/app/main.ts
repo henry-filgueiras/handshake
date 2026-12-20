@@ -15,9 +15,16 @@ import { commandsOf, type SimConfig, type SimEvent } from '../core/simulation';
 import { TICK_HZ } from '../core/time';
 import { createEvalApi, type Condition } from '../eval/api';
 import { EvalOverlay } from '../eval/overlay';
+import { EngineSink } from '../ghost/engineSink';
+import { GhostPlayer, SilentSink } from '../ghost/player';
+import { VARIANTS } from '../agents/interventions';
+import { runComparison, verifyComparison } from '../eval/comparison';
+import { keyCap, Keylight } from '../keys/keylight';
+import { KeylightOverlay } from '../keys/overlay';
 import { Observatory } from '../observatory/observatory';
 import { PointerInput } from '../view/pointer';
 import { Renderer } from '../view/renderer';
+import { activeContexts, buildCommands, contextTitle, type CommandHost } from './commands';
 import { SessionController } from './controller';
 import { Transport } from './transport';
 import yokeSource from '../../fixtures/convention-change.json?raw';
@@ -89,12 +96,52 @@ let beganAtWall: number | null = null;
 
 const evalOverlay = new EvalOverlay($('eval'), controller, canvas);
 /** Space the instrument leaves free on the right for whichever panel is open. */
-const dock = (): number => Math.max(observatory.dockWidth(), evalOverlay.dockWidth());
+const dock = (): number => {
+  const width = Math.max(observatory.dockWidth(), evalOverlay.dockWidth());
+  document.documentElement.style.setProperty('--dock', `${width}px`);
+  return width;
+};
 
 const observatory: Observatory = new Observatory($('observatory'), controller, () => renderer.resize(dock()), {
   begin: (request: SessionRequest) => startSession(request),
   blindConditions: BLIND_CONDITIONS,
+  makeSink: (tracks) => (audio ? new EngineSink(audio, tracks) : new SilentSink()),
+  invoke: (id) => {
+    const result = keys.invoke(id);
+    if (result.handled && !result.ran) keyOverlay.say(result.reason);
+  },
+  cap: (id) => {
+    const key = keys.resolve().find((c) => c.id === id)?.keys[0];
+    return key ? keyCap(key) : '';
+  },
+  toggleKeys: () => keyOverlay.toggle(),
+  restoreStage: () => {
+    audio?.hush();
+    restoreStage();
+  },
 });
+
+// ----------------------------------------------------------------- keys ---
+
+const commandHost: CommandHost = {
+  controller,
+  observatory,
+  placeMark: () => placeMark(),
+  toggleKeys: () => keyOverlay.toggle(),
+  keysPinned: () => keyOverlay.pinned,
+  somethingToDismiss: () => !menu.hidden || observatory.open || keyOverlay.pinned,
+  dismiss() {
+    if (!menu.hidden) menu.hidden = true;
+    else if (observatory.open) observatory.toggle();
+    else if (keyOverlay.pinned) keyOverlay.toggle();
+    else return false;
+    return true;
+  },
+};
+/** One registry answers what a key does, what the overlay shows and what an evaluator reads (keys/keylight.ts). */
+const keys = new Keylight(() => activeContexts(commandHost));
+keys.register(buildCommands(commandHost));
+const keyOverlay = new KeylightOverlay($('keylight'), keys, () => contextTitle(commandHost));
 
 // ---------------------------------------------------------------- input ---
 
@@ -138,6 +185,18 @@ function sound(events: readonly SimEvent[]): void {
   }
 }
 
+/** Draw the instrument as the session has it now: the last minute of marks, so a moment looks as it did. */
+function restoreStage(): void {
+  const sim = controller.sim;
+  renderer.reset();
+  renderer.siteOfReed = (reed) => sim.mapping.toSite(reed);
+  const from = sim.tick - 60 * TICK_HZ;
+  renderer.ingest(
+    sim.log.filter((e) => e.tick >= from && e.type === 'impulse'),
+    true,
+  );
+}
+
 controller.listen({
   events(events) {
     renderer.ingest(events);
@@ -147,14 +206,7 @@ controller.listen({
     audio?.hush();
     humanVoices.clear();
     pointer.releaseAll();
-    renderer.reset();
-    renderer.siteOfReed = (reed) => c.sim.mapping.toSite(reed);
-    // Restore the last minute of marks so a sought-to moment looks as it did.
-    const from = c.sim.tick - 60 * TICK_HZ;
-    renderer.ingest(
-      c.sim.log.filter((e) => e.tick >= from && e.type === 'impulse'),
-      true,
-    );
+    restoreStage();
     let maxTouch = 0;
     for (const i of c.sim.inputs) maxTouch = Math.max(maxTouch, i.touch);
     pointer.reserveTouchIdsAbove(maxTouch);
@@ -198,6 +250,7 @@ async function ensureAudio(): Promise<void> {
     await engine.resume();
     audio = engine;
     controller.setRate(transport.speed);
+    observatory.ghost.audioChanged();
   } catch (error) {
     console.warn('Audio unavailable; continuing silently.', error);
   } finally {
@@ -222,6 +275,12 @@ async function begin(): Promise<void> {
 }
 
 beginButton.addEventListener('click', () => void begin(), { once: true });
+// A button clicked with a pointer does not keep the keyboard: otherwise Space and Enter would press it again
+// instead of doing what the overlay says they do. Buttons reached with Tab keep their focus and their keys.
+document.addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement | null)?.closest?.('button');
+  if (button && event.detail > 0) button.blur();
+});
 
 function syncMenu(): void {
   const q = (action: string): HTMLButtonElement => menu.querySelector(`[data-action="${action}"]`) as HTMLButtonElement;
@@ -237,7 +296,9 @@ function syncMenu(): void {
  * mark records only that the participant noticed something, and when.
  */
 function placeMark(): void {
-  if (!controller.mark()) return;
+  // In the Ghost comparison "now" is its playhead, not the paused session's.
+  const ghost = observatory.ghost;
+  if (!(ghost.active && ghost.ready().ok ? controller.mark(undefined, Math.round(ghost.tick())) : controller.mark())) return;
   menuDot.classList.remove('marked');
   void menuDot.offsetWidth; // restart the animation if marks come in quick succession
   menuDot.classList.add('marked');
@@ -262,24 +323,50 @@ menu.addEventListener('click', (event) => {
   menu.hidden = true;
 });
 
+/**
+ * Keys. ⌘ / Ctrl / Alt combinations are never ours. Typing in a field is
+ * never ours. Space and Enter on a focused button belong to that button.
+ * Everything else is looked up in the Keylight registry, which also decides
+ * whether a held key repeats.
+ */
+const typingIn = (target: EventTarget | null): boolean => {
+  const el = target as HTMLElement | null;
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+};
+let shiftTimer = 0;
+const releaseShift = (): void => {
+  window.clearTimeout(shiftTimer);
+  keyOverlay.setShift(false, false);
+};
 window.addEventListener('keydown', (event) => {
-  if (event.metaKey || event.ctrlKey || event.altKey) return;
-  const target = event.target as HTMLElement;
-  if (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA') return;
-  if (event.key === 'm' || event.key === 'M') {
-    if (!event.repeat) placeMark();
-  } else if (event.key === 'o' || event.key === 'O' || event.key === '`') {
-    if (controller.mode === 'idle') return;
-    observatory.toggle();
-  } else if (event.key === ' ' && observatory.open) {
-    event.preventDefault();
-    if (controller.mode === 'paused') controller.play();
-    else controller.pause();
-  } else if (event.key === 'Escape') {
-    menu.hidden = true;
-    if (observatory.open) observatory.toggle();
+  if (event.metaKey || event.ctrlKey || event.altKey) {
+    releaseShift();
+    return;
   }
+  if (typingIn(event.target)) return;
+  if (event.key === 'Shift') {
+    // Holding Shift alone for a moment shows what Shift leads to. Only once the Observatory is in use:
+    // the first-contact experience stays wordless.
+    if (!event.repeat) {
+      window.clearTimeout(shiftTimer);
+      shiftTimer = window.setTimeout(() => keyOverlay.setShift(true, observatory.open || keyOverlay.pinned), 350);
+    }
+    return;
+  }
+  const onButton = (event.target as HTMLElement | null)?.tagName === 'BUTTON';
+  if (onButton && (event.key === ' ' || event.key === 'Enter')) return;
+  const result = keys.press({ key: event.key, shift: event.shiftKey, repeat: event.repeat });
+  if (!result.handled) return;
+  event.preventDefault();
+  if (!result.ran && !event.repeat) keyOverlay.say(result.reason);
 });
+window.addEventListener('keyup', (event) => {
+  if (event.key === 'Shift') releaseShift();
+  // Space on keyup would otherwise still scroll or click in some browsers.
+  else if (event.key === ' ' && !typingIn(event.target) && (event.target as HTMLElement | null)?.tagName !== 'BUTTON' && keys.commandFor('Space')) event.preventDefault();
+});
+// A modifier released while the window was elsewhere is never reported: forget it on the way out.
+window.addEventListener('blur', releaseShift);
 
 window.addEventListener('resize', () => renderer.resize(dock()));
 
@@ -287,6 +374,8 @@ window.addEventListener('resize', () => renderer.resize(dock()));
 let pausedByVisibility = false;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    releaseShift();
+    if (observatory.ghost.playing) observatory.ghost.toggle();
     pointer.releaseAll();
     if (controller.mode === 'live' || controller.mode === 'replay') {
       pausedByVisibility = true;
@@ -325,11 +414,22 @@ let frameCount = 0;
 function paint(nowMs: number, tick: number): void {
   const wall = nowMs / 1000;
   const wake = beganAtWall === null ? 0 : Math.min(1, (wall - beganAtWall) / WAKE_SECONDS);
+  // The Ghost comparison borrows the instrument: it shows the notes being heard, at the comparison's playhead.
+  const ghost = observatory.ghost.stageFrame();
+  if (ghost) {
+    if (ghost.reset) renderer.reset();
+    renderer.ingest(
+      ghost.events
+        .filter((e) => e.kind === 'on')
+        .map((e, i) => ({ type: 'impulse' as const, tick: e.tick, kind: 'onset' as const, site: e.note.site, reed: e.note.reed, energy: e.note.energy, source: e.who === 'human' ? ('human' as const) : ('organism' as const), ref: -1 - i })),
+    );
+    tick = ghost.tick;
+  }
   renderer.draw(controller.sim.substrate, tick, {
     wake: wake * wake * (3 - 2 * wake),
     wallSeconds: wall,
     hoverReed,
-    attentionReed: observatory.open ? observatory.attentionReed() : null,
+    attentionReed: observatory.open && !ghost ? observatory.attentionReed() : null,
   });
   evalOverlay.draw(renderer.layout, renderer.pixelRatio);
 }
@@ -341,6 +441,7 @@ function frame(nowMs: number): void {
   paint(nowMs, controller.frame());
   if (audio && frameCount % 12 === 0) audio.setWarmth(controller.mode === 'idle' ? 0 : controller.sim.substrate.totalWarmth());
   observatory.frame(fps, audio?.voiceCount ?? 0);
+  keyOverlay.refresh();
   evalOverlay.refresh(nowMs);
   frameCount++;
   requestAnimationFrame(frame);
@@ -370,6 +471,8 @@ const evaluator = createEvalApi({
     renderer.resize(dock());
   },
   showSpectrogram: (dataUrl, caption) => evalOverlay.showSpectrogram(dataUrl, caption),
+  commands: () => keys.resolve(),
+  ghostView: () => observatory.ghost.describe(),
 });
 evalOverlay.attach(evaluator);
 
@@ -423,5 +526,5 @@ Object.assign(window, { handshake: evaluator });
 
 // Raw handles, for debugging. Evaluators should use `handshake`; reading these in a blind session unblinds it.
 // `lab` carries the pure pieces the headless checks need, so they can run against a production build.
-const lab = { Rng, AudioEngine, replay, parseRecording, recordingOf, behaviourDigest, assess };
-Object.assign(window, { __handshake: { controller, renderer, observatory, lab } });
+const lab = { Rng, AudioEngine, replay, parseRecording, recordingOf, behaviourDigest, assess, ghost: { EngineSink, GhostPlayer, runComparison, verifyComparison, VARIANTS } };
+Object.assign(window, { __handshake: { controller, renderer, observatory, keys, keyOverlay, lab, voices: () => audio?.voiceCount ?? null } });

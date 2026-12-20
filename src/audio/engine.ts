@@ -16,6 +16,8 @@
 import { ROOT_HZ, reedFrequency } from './scale';
 
 const MAX_VOICES = 28;
+/** Time constant of a bus level change: about 50 ms to settle — quick, and too slow to click. */
+const BUS_RAMP_SECONDS = 0.016;
 const MASTER_GAIN = 0.85;
 const HUMAN_PEAK = 0.21;
 const ORGANISM_PEAK = 0.2;
@@ -24,6 +26,28 @@ const REVERB_SECONDS = 3.4;
 export interface VoiceHandle {
   /** Let the note go at audio time `when` (default: now). */
   release(when?: number): void;
+}
+
+/**
+ * A group of voices with one level and one stereo position, between the
+ * voices and the room. Used when several performances play at once and are
+ * switched between (the Ghost comparison): changing a bus is a short ramp, so
+ * switching never cuts a note off or lets one jump in.
+ */
+export interface Bus {
+  /** Ramp to `level` (0…1). */
+  setLevel(level: number): void;
+  /** −1 (left) … 1 (right), applied on top of each voice's own position. */
+  setPan(pan: number): void;
+  readonly level: number;
+  readonly pan: number;
+  /** Fade out and detach. Voices still sounding on it are silenced. */
+  dispose(): void;
+}
+
+interface BusNodes extends Bus {
+  dry: GainNode;
+  send: GainNode;
 }
 
 interface ActiveVoice {
@@ -57,6 +81,12 @@ export class AudioEngine {
   private readonly noise: AudioBuffer;
   private voices: ActiveVoice[] = [];
   private disposed = false;
+  /**
+   * Polyphony cap for real-time playing. Raised by the Ghost comparison,
+   * which keeps several complete performances sounding (most of them at zero
+   * level) so that switching between them is seamless.
+   */
+  voiceLimit = MAX_VOICES;
 
   /**
    * @param context Supply an OfflineAudioContext to render to a buffer (used
@@ -160,6 +190,53 @@ export class AudioEngine {
     this.voices = [];
   }
 
+  /** A new bus at full level, centred. */
+  createBus(): Bus {
+    const ctx = this.ctx;
+    const dry = ctx.createGain();
+    const send = ctx.createGain();
+    const dryPan = ctx.createStereoPanner();
+    const sendPan = ctx.createStereoPanner();
+    dry.connect(dryPan).connect(this.dry);
+    send.connect(sendPan).connect(this.send);
+    let level = 1;
+    let pan = 0;
+    const bus: BusNodes = {
+      dry,
+      send,
+      get level() {
+        return level;
+      },
+      get pan() {
+        return pan;
+      },
+      setLevel: (next) => {
+        level = Math.min(1, Math.max(0, next));
+        const t = ctx.currentTime;
+        for (const g of [dry.gain, send.gain]) {
+          g.cancelScheduledValues(t);
+          g.setTargetAtTime(level, t, BUS_RAMP_SECONDS);
+        }
+      },
+      setPan: (next) => {
+        pan = Math.min(1, Math.max(-1, next));
+        const t = ctx.currentTime;
+        for (const p of [dryPan.pan, sendPan.pan]) {
+          p.cancelScheduledValues(t);
+          p.setTargetAtTime(pan, t, BUS_RAMP_SECONDS);
+        }
+      },
+      dispose: () => {
+        bus.setLevel(0);
+        window.setTimeout(() => {
+          dryPan.disconnect();
+          sendPan.disconnect();
+        }, 400);
+      },
+    };
+    return bus;
+  }
+
   private pan(reed: number, width: number): number {
     return ((reed / (this.reedCount - 1)) * 2 - 1) * width;
   }
@@ -167,7 +244,7 @@ export class AudioEngine {
   /**
    * The human's reed. Sounds at `when`; sustains until the returned handle is released.
    */
-  humanNote(reed: number, energy: number, when = this.ctx.currentTime): VoiceHandle {
+  humanNote(reed: number, energy: number, when = this.ctx.currentTime, bus?: Bus): VoiceHandle {
     const ctx = this.ctx;
     const t = Math.max(when, ctx.currentTime);
     const f = reedFrequency(reed);
@@ -181,10 +258,10 @@ export class AudioEngine {
     const panner = ctx.createStereoPanner();
     panner.pan.value = this.pan(reed, 0.75);
     out.connect(panner);
-    panner.connect(this.dry);
+    panner.connect(bus ? (bus as BusNodes).dry : this.dry);
     const sendGain = ctx.createGain();
     sendGain.gain.value = 0.32;
-    panner.connect(sendGain).connect(this.send);
+    panner.connect(sendGain).connect(bus ? (bus as BusNodes).send : this.send);
 
     // Body: the fundamental, with a slow vibrato that blooms only if the reed is held.
     const body = ctx.createOscillator();
@@ -246,7 +323,7 @@ export class AudioEngine {
   /**
    * The counterpart's voice. Scheduled ahead of time at `when`; sustains `holdSeconds`.
    */
-  organismNote(reed: number, energy: number, when: number, holdSeconds: number): void {
+  organismNote(reed: number, energy: number, when: number, holdSeconds: number, bus?: Bus): void {
     const ctx = this.ctx;
     const t = Math.max(when, ctx.currentTime);
     const f = reedFrequency(reed);
@@ -263,10 +340,10 @@ export class AudioEngine {
     const panner = ctx.createStereoPanner();
     panner.pan.value = this.pan(reed, 0.4);
     out.connect(tone).connect(panner);
-    panner.connect(this.dry);
+    panner.connect(bus ? (bus as BusNodes).dry : this.dry);
     const sendGain = ctx.createGain();
     sendGain.gain.value = 0.55;
-    panner.connect(sendGain).connect(this.send);
+    panner.connect(sendGain).connect(bus ? (bus as BusNodes).send : this.send);
 
     const sources: AudioScheduledSourceNode[] = [];
     for (const [ratio, cents, level, type] of [
@@ -352,7 +429,7 @@ export class AudioEngine {
     // in real time — an offline render has no such limit, and its clock has
     // not started when notes are scheduled, so stealing there would silence
     // early notes outright.
-    if (this.voices.length > MAX_VOICES && ctx instanceof AudioContext) {
+    if (this.voices.length > this.voiceLimit && ctx instanceof AudioContext) {
       const oldest = this.voices.find((v) => !v.stolen);
       if (oldest) {
         oldest.stolen = true;

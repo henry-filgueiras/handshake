@@ -285,7 +285,7 @@ export class Timeline {
         const interp = index.interprets.get(p.trace.phraseId);
         if (interp && !self && x1 - x0 > 6) {
           ctx.fillStyle = 'rgba(196,208,216,0.6)';
-          ctx.fillText(`#${interp.trace.motifId}${interp.trace.created ? '*' : ''}`, x1 + 3, by - 5);
+          ctx.fillText(`${interp.trace.motifId === null ? '—' : `#${interp.trace.motifId}`}${interp.trace.created ? '*' : ''}`, x1 + 3, by - 5);
         }
       }
     }

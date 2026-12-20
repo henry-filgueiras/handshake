@@ -17,6 +17,12 @@
  * same queue as a pointer's, and are recorded like any other.
  */
 import type { CounterpartKind } from '../agents/types';
+import { VARIANTS, type Interventions, type Variant } from '../agents/interventions';
+import type { TraceDecision } from '../agents/trace';
+import type { CommandView } from '../keys/keylight';
+import { exportComparison, runComparison, type ComparisonExport } from './comparison';
+import { localCounterfactual, type Replacement } from './counterfactual';
+import { canCompare, resolveVariants } from './twins';
 import type { SessionController } from '../app/controller';
 import type { MappingName } from '../core/mapping';
 import { behaviourFingerprint } from '../core/fingerprint';
@@ -24,7 +30,7 @@ import { buildIdentity, SIM_IDENTITY } from '../core/identity';
 import { SIM_MANIFEST } from '../core/manifest';
 import type { Mark } from '../core/marks';
 import { assess, type Assessment } from '../core/provenance';
-import { parseRecording, recordingOf, replay, RECORDING_VERSION, SUPPORTED_RECORDING_VERSIONS, type Recording } from '../core/recording';
+import { INTERVENTION_RECORDING_VERSION, parseRecording, recordingOf, replay, RECORDING_VERSION, SUPPORTED_RECORDING_VERSIONS, type Recording } from '../core/recording';
 import { Simulation, type HumanInput, type SimConfig, type SimEvent } from '../core/simulation';
 import { TICK_HZ, type Tick } from '../core/time';
 import { energyAt, reedPoint, type Layout } from '../view/geometry';
@@ -82,6 +88,10 @@ export interface EvalHost {
   redraw(): void;
   setOverlay(on: boolean): void;
   showSpectrogram(dataUrl: string, caption: string): void;
+  /** Keylight's answer to "what can be done from here": read-only. */
+  commands?(): CommandView[];
+  /** The Ghost comparison surface as it stands: read-only. */
+  ghostView?(): Record<string, unknown>;
 }
 
 export interface Report {
@@ -284,6 +294,16 @@ const HELP = `handshake — evaluator API (all times in seconds; reeds are 0 = l
                                             run a scripted participant over many seeds in the background; statistics only.
   fixtures() / load(name, atSeconds)        bundled recordings; snap to a moment in one.
   overlay(on) / capture({maxWidth})         evaluation overlay; PNG data URL of the canvas with it.
+  variants()                                the counterpart variants Ghost Twin can run, and exactly what each holds still.
+  ghost({variants, embed})                  Ghost Twin on the session so far: replay its inputs to each variant (default
+                                            original + frozen-policy) and return the comparison recipe: twins, behavioural
+                                            digests, divergence landmarks, note matching, caveats. Sealed while blind.
+  counterfactual({atSeconds, replace})      local decision counterfactual: recompute the decision at (or last before) a
+                                            moment with the same candidates, frame and draw, and \`replace\` (default
+                                            ['values-at-priors']) swapped in. Says whether the choice changes. Sealed while blind.
+  commands()                                what the keyboard can do right now: every present command, its keys, whether
+                                            it is available and why not. Read-only; the same answer the keys and overlay use.
+  ghostView()                               the Ghost comparison surface as it stands (what is heard, where, loop). Read-only.
   end()                                     end the session (lifts a blind and returns what the counterpart was).
 
 Every call returns plain JSON. See docs/evaluating.md.`;
@@ -318,6 +338,11 @@ export interface EvalApi {
   load(name: string, atSeconds?: number): Promise<unknown>;
   overlay(on?: boolean): boolean;
   capture(options?: { maxWidth?: number }): string;
+  variants(): Variant[];
+  ghost(options?: { variants?: (string | Interventions)[]; embed?: boolean }): ComparisonExport;
+  counterfactual(options?: { atSeconds?: number; replace?: Replacement[] }): unknown;
+  commands(): CommandView[];
+  ghostView(): Record<string, unknown>;
   end(): unknown;
   /** Manual-clock tap from the page's own controls (reed buttons, canvas clicks). */
   tap(reed: number, energy?: number): void;
@@ -572,7 +597,7 @@ export function createEvalApi(host: EvalHost): EvalApi {
       return {
         sim: { ...SIM_IDENTITY },
         build: { ...buildIdentity() },
-        recordingSchema: { writes: RECORDING_VERSION, reads: [...SUPPORTED_RECORDING_VERSIONS] },
+        recordingSchema: { writes: RECORDING_VERSION, writesWithInterventions: INTERVENTION_RECORDING_VERSION, reads: [...SUPPORTED_RECORDING_VERSIONS] },
         reference: SIM_MANIFEST[SIM_IDENTITY.behaviour] ?? null,
       };
     },
@@ -705,6 +730,36 @@ export function createEvalApi(host: EvalHost): EvalApi {
       (out.getContext('2d') as CanvasRenderingContext2D).drawImage(source, 0, 0, out.width, out.height);
       return out.toDataURL('image/png');
     },
+
+    variants: () => VARIANTS.map((v) => ({ ...v })),
+
+    ghost(options = {}) {
+      requireSession();
+      requireOpen('ghost()');
+      const source = controller.recording();
+      const can = canCompare(source);
+      if (!can.ok) throw new Error(can.reason);
+      const variants = resolveVariants(options.variants ?? ['original', 'frozen-policy'], VARIANTS);
+      return exportComparison(runComparison(source, variants), { embed: options.embed === true, engine: navigator.userAgent });
+    },
+
+    counterfactual(options = {}) {
+      requireSession();
+      requireOpen('counterfactual()');
+      const at = options.atSeconds === undefined ? controller.sim.tick : ticksOf(options.atSeconds);
+      let found: { tick: Tick; trace: TraceDecision } | null = null;
+      for (const e of controller.sim.log) {
+        if (e.tick > at) break;
+        if (e.type === 'trace' && e.trace.kind === 'decision') found = { tick: e.tick, trace: e.trace };
+      }
+      if (!found) return { computable: false, reason: `no decision at or before ${seconds(at)} s in the session as it stands (seek or advance past one first)` };
+      return { atSeconds: seconds(found.tick), ...localCounterfactual(found.trace, options.replace ?? ['values-at-priors']) };
+    },
+
+    // The same list under every condition of a blind session: commands.ts makes nothing in it depend on the counterpart.
+    commands: () => host.commands?.() ?? [],
+
+    ghostView: () => (sealed() ? { sealed: true } : (host.ghostView?.() ?? {})),
 
     end() {
       requireSession();
