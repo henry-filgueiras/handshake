@@ -379,11 +379,23 @@ const releaseShift = (): void => {
   keyOverlay.setShift(false, false);
 };
 window.addEventListener('keydown', (event) => {
-  if (event.metaKey || event.ctrlKey || event.altKey) {
+  // Text being composed (an IME, a dead key waiting for its letter) is not a command.
+  if (event.isComposing || event.key === 'Process' || event.key === 'Dead' || event.keyCode === 229) return;
+  if (typingIn(event.target)) return;
+  // AltGr (and Option on a Mac) is how many layouts reach punctuation: `[` is AltGr+8 on a German keyboard.
+  // Windows reports AltGr as Ctrl+Alt, so it has to be recognised before those are refused.
+  const altGraph = event.getModifierState('AltGraph');
+  const optionOnly = event.altKey && !event.ctrlKey && !event.metaKey;
+  if (event.metaKey || ((event.ctrlKey || event.altKey) && !altGraph && !optionOnly)) {
+    // ⌘ / Ctrl / Alt combinations belong to the browser and the system.
     releaseShift();
     return;
   }
-  if (typingIn(event.target)) return;
+  if ((altGraph || optionOnly) && !keys.bindsCharacter(event.key)) {
+    // …and so do these, unless what they produced is a character some command is bound to.
+    releaseShift();
+    return;
+  }
   if (event.key === 'Shift') {
     // Holding Shift alone for a moment shows what Shift leads to. Only once the Observatory is in use:
     // the first-contact experience stays wordless.
@@ -393,9 +405,11 @@ window.addEventListener('keydown', (event) => {
     }
     return;
   }
+  // A Shift released while the page was not looking never sends its key-up: believe the event.
+  if (!event.shiftKey) releaseShift();
   const onButton = (event.target as HTMLElement | null)?.tagName === 'BUTTON';
   if (onButton && (event.key === ' ' || event.key === 'Enter')) return;
-  const result = keys.press({ key: event.key, shift: event.shiftKey, repeat: event.repeat });
+  const result = keys.press({ key: event.key, shift: event.shiftKey, repeat: event.repeat, code: event.code });
   if (!result.handled) return;
   event.preventDefault();
   if (!result.ran && !event.repeat) keyOverlay.say(result.reason);
@@ -405,6 +419,15 @@ window.addEventListener('keyup', (event) => {
   // Space on keyup would otherwise still scroll or click in some browsers.
   else if (event.key === ' ' && !typingIn(event.target) && (event.target as HTMLElement | null)?.tagName !== 'BUTTON' && keys.commandFor('Space')) event.preventDefault();
 });
+// Where the browser can describe the keyboard (Chromium), learn which characters sit on its unshifted layer.
+// Elsewhere the registry learns from the keys actually pressed, and until then says it is assuming a US layout.
+{
+  const keyboard = (navigator as Navigator & { keyboard?: { getLayoutMap?: () => Promise<Iterable<[string, string]>> } }).keyboard;
+  void keyboard
+    ?.getLayoutMap?.()
+    .then((map) => keys.layout.setBaseLayer(Array.from(map, ([, character]) => character)))
+    .catch(() => undefined);
+}
 // A modifier released while the window was elsewhere is never reported: forget it on the way out.
 window.addEventListener('blur', releaseShift);
 

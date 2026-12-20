@@ -917,7 +917,11 @@ body {
 #keylight.shift .kl-chip:not(.shifted) {
   opacity: 0.25;
 }
-#keylight.shift .kl-chip.shifted kbd {
+/* Within a lit chip only the caps Shift actually leads to are lit: for “= +” held with Shift, the “+”. */
+#keylight.shift .kl-chip.shifted kbd:not(.via-shift) {
+  opacity: 0.35;
+}
+#keylight.shift .kl-chip.shifted kbd.via-shift {
   border-color: var(--teal);
   color: var(--teal);
 }

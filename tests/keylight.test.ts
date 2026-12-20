@@ -3,7 +3,7 @@
  * because both are read from one place.
  */
 import { describe, expect, it } from 'vitest';
-import { keyCap, Keylight, strokeName, type Command } from '../src/keys/keylight';
+import { bindingKind, keyCap, KeyLayout, Keylight, strokeName, type Command } from '../src/keys/keylight';
 
 function rig(): { keys: Keylight; state: { contexts: string[]; playing: boolean; canBranch: boolean; ran: string[]; now: number } } {
   const state = { contexts: ['play', 'session'], playing: false, canBranch: false, ran: [] as string[], now: 0 };
@@ -121,7 +121,8 @@ describe('keylight: one availability model', () => {
     const { keys, state } = rig();
     keys.press({ key: 'ArrowLeft', shift: true });
     expect(state.ran).toEqual(['session.start']);
-    expect(keys.shifted()).toEqual(['Shift+ArrowLeft']);
+    // Both continuations of Shift: the explicit one, and `?`, which a US keyboard produces with Shift (see below).
+    expect(keys.shifted()).toEqual(['Shift+ArrowLeft', '?']);
   });
 
   it('marks what was just invoked, briefly', () => {
@@ -135,5 +136,101 @@ describe('keylight: one availability model', () => {
   it('refuses two commands with one id', () => {
     const { keys } = rig();
     expect(() => keys.register([{ id: 'mark', label: 'x', keys: [], context: 'play', group: 'g', run: () => undefined }])).toThrow(/twice/);
+  });
+});
+
+/**
+ * The 0.3 discrepancy: holding Shift advertised `Shift+ArrowLeft` but not `?`
+ * or `+`, because punctuation is bound as the character produced and the
+ * overlay looked for a `Shift+` prefix. Keys, characters and Shift are now
+ * one model (keylight.ts), read by dispatch, the overlay and evaluators.
+ */
+describe('keylight: characters that are reached with Shift', () => {
+  function zoomRig(): { keys: Keylight; ran: string[] } {
+    const ran: string[] = [];
+    const keys = new Keylight(() => ['session']);
+    const cmd = (id: string, bindings: string[]): Command => ({ id, label: id, keys: bindings, context: 'session', group: 'g', run: () => ran.push(id) });
+    keys.register([cmd('zoom.in', ['=', '+']), cmd('zoom.out', ['-']), cmd('help', ['?']), cmd('mark.previous', ['[']), cmd('start', ['Shift+ArrowLeft']), cmd('mark', ['m'])]);
+    return { keys, ran };
+  }
+  const withShift = (keys: Keylight): Record<string, string[]> => Object.fromEntries(keys.resolve().map((c) => [c.id, c.withShift.map((w) => `${w.binding}:${w.basis}`)]));
+
+  it('tells named keys, letters and characters apart', () => {
+    expect(bindingKind('Shift+ArrowLeft')).toBe('named');
+    expect(bindingKind('Space')).toBe('named');
+    expect(bindingKind('m')).toBe('letter');
+    expect(bindingKind('ä')).toBe('letter');
+    expect(bindingKind('?')).toBe('character');
+    expect(bindingKind('=')).toBe('character');
+    expect(bindingKind('1')).toBe('character');
+  });
+
+  it('with nothing known about the keyboard, lights ? and + as a US layout would — and says it is assuming', () => {
+    const { keys } = zoomRig();
+    expect(withShift(keys)).toEqual({ 'zoom.in': ['+:assumed'], 'zoom.out': [], help: ['?:assumed'], 'mark.previous': [], start: ['Shift+ArrowLeft:explicit'], mark: [] });
+    expect(keys.shifted()).toEqual(['+', '?', 'Shift+ArrowLeft']);
+  });
+
+  it('= and + are one command by two routes: plain and shifted presses of the same physical key both run it', () => {
+    const { keys, ran } = zoomRig();
+    expect(keys.press({ key: '=', code: 'Equal' })).toMatchObject({ ran: true, id: 'zoom.in' });
+    expect(keys.press({ key: '+', code: 'Equal', shift: true })).toMatchObject({ ran: true, id: 'zoom.in' });
+    expect(keys.press({ key: '?', code: 'Slash', shift: true })).toMatchObject({ ran: true, id: 'help' });
+    expect(ran).toEqual(['zoom.in', 'zoom.in', 'help']);
+    // Having seen them, the registry no longer assumes.
+    expect(withShift(keys)['zoom.in']).toEqual(['+:observed']);
+    expect(withShift(keys).help).toEqual(['?:observed']);
+  });
+
+  it('believes the keyboard over the assumption: a layout where + is unshifted and [ needs a modifier', () => {
+    const { keys, ran } = zoomRig();
+    // e.g. a German keyboard: + has its own key; ? is Shift+ß; [ is AltGr+8 (arrives unshifted).
+    keys.press({ key: '+', code: 'BracketRight' });
+    keys.press({ key: '?', code: 'Minus', shift: true });
+    keys.press({ key: '[', code: 'Digit8' });
+    expect(ran).toEqual(['zoom.in', 'help', 'mark.previous']);
+    const lit = withShift(keys);
+    expect(lit['zoom.in']).toEqual([]);
+    expect(lit.help).toEqual(['?:observed']);
+    expect(lit['mark.previous']).toEqual([]);
+  });
+
+  it('uses the unshifted layer where the browser reports one, and labels the answer as layout knowledge', () => {
+    const layout = new KeyLayout();
+    layout.setBaseLayer(['a', 'm', '+', '-', '#', 'ß', ',', '.']);
+    expect(layout.needsShift('+')).toEqual({ shift: false, basis: 'layout' });
+    expect(layout.needsShift('?')).toEqual({ shift: true, basis: 'layout' });
+    expect(layout.withShift('m')).toBeNull();
+    expect(layout.withShift('Shift+g')).toEqual({ binding: 'Shift+g', basis: 'explicit' });
+  });
+
+  it('does not learn the layout from the numeric keypad, which gives + without Shift everywhere', () => {
+    const { keys, ran } = zoomRig();
+    expect(keys.press({ key: '+', code: 'NumpadAdd' })).toMatchObject({ ran: true });
+    expect(ran).toEqual(['zoom.in']);
+    expect(withShift(keys)['zoom.in']).toEqual(['+:assumed']);
+  });
+
+  it('a letter with Shift held is a different stroke, and is not advertised as a continuation of Shift', () => {
+    const { keys, ran } = zoomRig();
+    expect(strokeName({ key: 'M', shift: true })).toBe('Shift+m');
+    expect(keys.press({ key: 'M', shift: true })).toEqual({ handled: false });
+    expect(ran).toEqual([]);
+    expect(withShift(keys).mark).toEqual([]);
+  });
+
+  it('what is advertised with Shift held is exactly what a shifted press reaches (the agreement, for Shift)', () => {
+    const { keys, ran } = zoomRig();
+    for (const view of keys.resolve()) {
+      for (const { binding } of view.withShift) {
+        ran.length = 0;
+        const key = binding.startsWith('Shift+') ? binding.slice(6) : binding;
+        expect(keys.press({ key, shift: true })).toMatchObject({ handled: true, ran: true, id: view.id });
+        expect(ran).toEqual([view.id]);
+      }
+    }
+    expect(keys.bindsCharacter('[')).toBe(true);
+    expect(keys.bindsCharacter('m')).toBe(false);
+    expect(keys.bindsCharacter('{')).toBe(false);
   });
 });

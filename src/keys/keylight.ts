@@ -17,6 +17,32 @@
  * Deliberately not a framework: no chords, no user rebinding, no nesting.
  * Shift is the only modifier, because ⌘/Ctrl/Alt combinations belong to the
  * browser and the system.
+ *
+ * KEYS, CHARACTERS AND SHIFT. Five things are kept apart:
+ *
+ *   physical key     which key was pressed (`KeyboardEvent.code`: "Slash")
+ *   character        what it produced (`KeyboardEvent.key`: "?")
+ *   modifiers        what was held (Shift; AltGraph / Option when they are
+ *                    what the layout needs to produce the character)
+ *   binding          what a command asks for: a named key or a letter, with
+ *                    Shift stated (`Shift+ArrowLeft`, `m`); or a character
+ *                    (`?`, `[`, `+`), meaning "whatever produces this
+ *                    character on this keyboard"
+ *   candidates       what to light while Shift is held
+ *
+ * Dispatch needs only the binding: a character binding matches the character
+ * produced, so it works on any layout that can produce it. The candidates
+ * need more: whether `?` is reached with Shift depends on the keyboard (it is
+ * Shift+/ on a US layout, Shift+ß on a German one, unshifted on some). So a
+ * `KeyLayout` answers "does this character need Shift here?" from the best
+ * evidence it has, and says which evidence that was:
+ *
+ *   observed   this character was seen arriving with (or without) Shift
+ *   layout     the browser reported the unshifted layer and it is not on it
+ *   assumed    neither: the US layout is assumed, and the answer may be wrong
+ *
+ * `resolve()` reports both, so the overlay and an evaluator read the same
+ * answer and can tell a fact from an assumption.
  */
 
 export type Availability = { ok: true } | { ok: false; reason: string };
@@ -55,12 +81,73 @@ export interface CommandView {
   repeat: boolean;
   /** Invoked within the last moment (for the overlay's flash). */
   recent: boolean;
+  /**
+   * Those of its bindings that can be pressed while Shift is held — explicit
+   * `Shift+` bindings, and characters this keyboard produces with Shift —
+   * each with the evidence for it. Empty if Shift leads nowhere for it.
+   */
+  withShift: { binding: string; basis: ShiftBasis }[];
 }
 
 export interface KeyStroke {
+  /** The character or key name produced (`KeyboardEvent.key`). */
   key: string;
   shift?: boolean;
   repeat?: boolean;
+  /** The physical key (`KeyboardEvent.code`), where known. Used only to learn the layout, never to dispatch. */
+  code?: string;
+}
+
+export type ShiftBasis = 'explicit' | 'observed' | 'layout' | 'assumed';
+export type BindingKind = 'named' | 'letter' | 'character';
+
+/** What a binding string asks for. Named keys and letters state Shift; a character is whatever produces it. */
+export function bindingKind(binding: string): BindingKind {
+  const base = binding.startsWith('Shift+') ? binding.slice(6) : binding;
+  if (base.length !== 1) return 'named';
+  return /\p{L}/u.test(base) ? 'letter' : 'character';
+}
+
+/** The characters that need Shift on a US keyboard. An assumption about layout: used only when nothing better is known. */
+const US_SHIFTED = new Set('~!@#$%^&*()_+{}|:"<>?');
+
+/**
+ * What is known about this keyboard's layout, as far as it bears on Shift.
+ * Nothing here can be complete — the web platform does not expose the shifted
+ * layer of a layout — so every answer carries its basis.
+ */
+export class KeyLayout {
+  private readonly seenShifted = new Set<string>();
+  private readonly seenPlain = new Set<string>();
+  private base: Set<string> | null = null;
+
+  /** A key event produced a character: remember how. The numeric keypad is left out (it produces `+` and `-` unshifted on every layout). */
+  observe(stroke: KeyStroke): void {
+    if (stroke.key.length !== 1 || bindingKind(stroke.key) !== 'character' || stroke.code?.startsWith('Numpad')) return;
+    (stroke.shift ? this.seenShifted : this.seenPlain).add(stroke.key);
+  }
+
+  /** The characters on the unshifted layer, where the browser can say (Chromium's `navigator.keyboard.getLayoutMap()`). */
+  setBaseLayer(characters: Iterable<string>): void {
+    this.base = new Set(characters);
+  }
+
+  /** Does producing `character` take Shift on this keyboard, and how is that known? */
+  needsShift(character: string): { shift: boolean; basis: ShiftBasis } {
+    if (this.seenShifted.has(character)) return { shift: true, basis: 'observed' };
+    if (this.seenPlain.has(character)) return { shift: false, basis: 'observed' };
+    // Not on the unshifted layer: it takes a modifier. Usually Shift; on some layouts AltGr — an approximation, and labelled as one step short of observed.
+    if (this.base && this.base.size > 0) return { shift: !this.base.has(character), basis: 'layout' };
+    return { shift: US_SHIFTED.has(character), basis: 'assumed' };
+  }
+
+  /** Can `binding` be pressed while Shift is held? */
+  withShift(binding: string): { binding: string; basis: ShiftBasis } | null {
+    if (binding.startsWith('Shift+')) return { binding, basis: 'explicit' };
+    if (bindingKind(binding) !== 'character') return null;
+    const { shift, basis } = this.needsShift(binding);
+    return shift ? { binding, basis } : null;
+  }
 }
 
 export type PressResult =
@@ -79,7 +166,7 @@ const RECENT_MS = 450;
 export function strokeName(stroke: KeyStroke): string {
   const raw = NAMED[stroke.key] ?? stroke.key;
   if (raw.length === 1) {
-    if (/[a-z]/i.test(raw)) return (stroke.shift ? 'Shift+' : '') + raw.toLowerCase();
+    if (bindingKind(raw) === 'letter') return (stroke.shift ? 'Shift+' : '') + raw.toLowerCase();
     return raw;
   }
   return (stroke.shift ? 'Shift+' : '') + raw;
@@ -99,6 +186,8 @@ export class Keylight {
   private last: { id: string; at: number } | null = null;
   /** Called after anything is invoked (the overlay redraws). */
   onInvoke: ((id: string, ok: boolean) => void) | null = null;
+  /** What is known of the keyboard's layout. One instance serves dispatch, the overlay and evaluators. */
+  readonly layout = new KeyLayout();
 
   constructor(
     /** The contexts whose commands exist right now, in no particular order. */
@@ -136,6 +225,7 @@ export class Keylight {
         shadowed,
         repeat: c.repeat === true,
         recent: this.last !== null && this.last.id === c.id && now - this.last.at < RECENT_MS,
+        withShift: c.keys.flatMap((k) => this.layout.withShift(k) ?? []),
       });
     }
     return out;
@@ -156,6 +246,7 @@ export class Keylight {
 
   /** A key was pressed. `handled` means the key belongs to a present command (whether or not it could run). */
   press(stroke: KeyStroke): PressResult {
+    this.layout.observe(stroke);
     const found = this.commandFor(strokeName(stroke));
     if (!found) return { handled: false };
     const { command, availability } = found;
@@ -188,8 +279,17 @@ export class Keylight {
     return { handled: true, ran: true, id: command.id };
   }
 
-  /** Bindings that continue from a held Shift, among present commands. */
+  /**
+   * Bindings that continue from a held Shift, among present commands:
+   * explicit `Shift+` bindings and the characters this keyboard produces
+   * with Shift. The same answer the overlay lights and `resolve()` reports.
+   */
   shifted(): string[] {
-    return this.resolve().flatMap((c) => c.keys.filter((k) => k.startsWith('Shift+')));
+    return this.resolve().flatMap((c) => c.withShift.map((w) => w.binding));
+  }
+
+  /** Is there a present command bound to this character as a character (not a letter or a named key)? */
+  bindsCharacter(character: string): boolean {
+    return character.length === 1 && bindingKind(character) === 'character' && this.commandFor(character) !== null;
   }
 }

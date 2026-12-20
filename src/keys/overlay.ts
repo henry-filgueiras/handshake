@@ -80,7 +80,7 @@ export class KeylightOverlay {
     const now = performance.now();
     if (this.notice && now > this.notice.until) this.notice = null;
     const commands = this.keys.resolve().filter((c) => !c.shadowed && c.keys.length > 0);
-    const signature = JSON.stringify([this.title(), this.shift, this.notice?.text, commands.map((c) => [c.id, c.label, c.available, c.reason, c.preview, c.recent || now < this.flashUntil ? c.recent : false])]);
+    const signature = JSON.stringify([this.title(), this.shift, this.notice?.text, commands.map((c) => [c.id, c.label, c.available, c.reason, c.preview, c.recent || now < this.flashUntil ? c.recent : false, c.withShift])]);
     if (signature === this.signature) return;
     this.signature = signature;
     this.root.hidden = false;
@@ -92,13 +92,20 @@ export class KeylightOverlay {
       group.items.push(c);
     }
     const esc = (s: string): string => s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch] as string);
+    const BASIS: Record<string, string> = { explicit: '', observed: 'with Shift on this keyboard', layout: 'with Shift on this keyboard layout, as the browser reports it', assumed: 'with Shift on a US keyboard (yours has not been seen yet)' };
     const chip = (c: CommandView): string => {
-      const shifted = c.keys.some((k) => k.startsWith('Shift+'));
-      const caps = c.keys
+      // A command continues from Shift if the registry says one of its bindings can be pressed with Shift held:
+      // an explicit Shift+ binding, or a character this keyboard produces with Shift (keylight.ts).
+      const shifted = c.withShift.length > 0;
+      // While Shift is held, the bindings it leads to come first: for "= / +" that is the "+".
+      const reach = new Set(c.withShift.map((w) => w.binding));
+      const ordered = this.shift && shifted ? [...c.keys.filter((k) => reach.has(k)), ...c.keys.filter((k) => !reach.has(k))] : c.keys;
+      const caps = ordered
         .slice(0, 2)
-        .map((k) => `<kbd>${esc(keyCap(k))}</kbd>`)
+        .map((k) => `<kbd${reach.has(k) ? ' class="via-shift"' : ''}>${esc(keyCap(k))}</kbd>`)
         .join('');
-      const title = c.available ? (c.preview ?? '') : `Not now: ${c.reason ?? ''}`;
+      const how = c.withShift.map((w) => BASIS[w.basis]).find((text) => text) ?? '';
+      const title = [c.available ? (c.preview ?? '') : `Not now: ${c.reason ?? ''}`, how ? `${c.withShift.map((w) => keyCap(w.binding)).join(' ')}: ${how}` : ''].filter(Boolean).join(' · ');
       return `<button type="button" class="kl-chip${c.available ? '' : ' off'}${c.recent ? ' recent' : ''}${shifted ? ' shifted' : ''}" data-id="${esc(c.id)}" title="${esc(title)}"${c.available ? '' : ' aria-disabled="true"'}>${caps}<span>${esc(c.label)}</span>${c.available && c.preview ? `<small>${esc(c.preview)}</small>` : ''}</button>`;
     };
     this.root.innerHTML =
