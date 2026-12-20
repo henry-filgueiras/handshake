@@ -8,7 +8,9 @@
  *   paused  — time stands still; state can be inspected, sought, stepped
  */
 import type { CounterpartSpec } from '../agents/factory';
-import { recordingOf, replay, type Recording } from '../core/recording';
+import { addMark, annotateMark, emptyAnnotations, findMark, marksUpTo, removeMark, type Annotations, type Mark } from '../core/marks';
+import { assess, type Assessment } from '../core/provenance';
+import { behaviourDigest, cloneAnnotations, recordingOf, RecordingError, replay, type Recording } from '../core/recording';
 import { Simulation, type HumanInput, type SimConfig, type SimEvent } from '../core/simulation';
 import type { Tick } from '../core/time';
 import type { Transport } from './transport';
@@ -21,6 +23,16 @@ export interface SessionListener {
   /** The simulation object was replaced (new session, seek, load). */
   reset?(controller: SessionController): void;
   mode?(mode: Mode, controller: SessionController): void;
+  /** Marks were added, edited, removed or replaced. Never implies the simulation changed. */
+  marks?(controller: SessionController): void;
+}
+
+/** The JavaScript engine, for a recording's metadata (helps explain a cross-engine digest mismatch). */
+function engineName(): string | undefined {
+  const nav = (globalThis as { navigator?: { userAgent?: string } }).navigator;
+  if (nav?.userAgent) return nav.userAgent.slice(0, 300);
+  const proc = (globalThis as { process?: { version?: string } }).process;
+  return proc?.version ? `node ${proc.version}` : undefined;
 }
 
 /** If the page stalls for longer than this many ticks, time is dropped rather than replayed in a burst. */
@@ -42,6 +54,19 @@ export class SessionController {
   fastForward = false;
   /** Exponential average of simulation cost, microseconds per tick. */
   simMicrosPerTick = 0;
+  /**
+   * Marked moments of the current session (core/marks.ts). Held beside the
+   * simulation, never inside it: nothing here is simulation input.
+   */
+  annotations: Annotations = emptyAnnotations();
+  /**
+   * For a recording loaded from outside: whether replaying it here reproduces
+   * what was recorded. Null for a session made in this page (nothing to doubt).
+   */
+  provenance: Assessment | null = null;
+
+  /** The size of the instrument this page presents; recordings of another size cannot be shown on it. */
+  readonly reedCount: number;
 
   private readonly listeners: SessionListener[] = [];
   private replayCursor = 0;
@@ -51,6 +76,7 @@ export class SessionController {
     initial: SimConfig,
   ) {
     this.sim = new Simulation(initial);
+    this.reedCount = initial.siteCount;
   }
 
   listen(listener: SessionListener): void {
@@ -79,35 +105,97 @@ export class SessionController {
     this.ended = false;
     this.source = null;
     this.branchedFrom = undefined;
+    this.provenance = null;
+    this.annotations = emptyAnnotations();
     this.replaced();
+    this.marksChanged();
     this.setMode('live');
   }
 
   /** The participant ends the experiment: freeze, keep the record, lift the blind. */
   end(): void {
     if (this.mode === 'idle') return;
-    if (!this.source) this.source = this.recording();
+    if (!this.source) this.source = this.freeze();
     this.ended = true;
     this.blind = false;
     this.setMode('paused');
   }
 
-  recording(label?: string): Recording {
-    if (this.source && this.mode !== 'live') return this.source;
-    return recordingOf(this.sim, {
-      label,
-      createdAt: new Date().toISOString(),
-      blind: this.blind || undefined,
-      branchedFrom: this.branchedFrom,
-    });
+  private freeze(label?: string): Recording {
+    const meta: Recording['meta'] = { createdAt: new Date().toISOString() };
+    if (label) meta.label = label;
+    if (this.blind) meta.blind = true;
+    if (this.branchedFrom) meta.branchedFrom = this.branchedFrom;
+    const engine = engineName();
+    if (engine) meta.engine = engine;
+    return recordingOf(this.sim, meta);
   }
 
-  load(recording: Recording): void {
+  /**
+   * The session as a recording, with the current marks. While reviewing, this
+   * is the frozen source exactly as it was recorded (its schema version and
+   * provenance are not rewritten), plus whatever marks exist now.
+   */
+  recording(label?: string): Recording {
+    const base = this.source && this.mode !== 'live' ? this.source : this.freeze(label);
+    const { annotations: _previous, ...rest } = base;
+    return this.annotations.marks.length > 0 ? { ...rest, annotations: cloneAnnotations(this.annotations) } : rest;
+  }
+
+  /**
+   * Open a recording from outside for review. It is replayed once in full to
+   * establish whether this build reproduces it; the result is `provenance`.
+   */
+  load(recording: Recording): Assessment {
+    if (recording.config.siteCount !== this.reedCount) {
+      throw new RecordingError(
+        'invalid',
+        `this instrument has ${this.reedCount} reeds and the recording was made on ${recording.config.siteCount}; it can be verified from the command line (npm run verify) but not shown here`,
+      );
+    }
     this.source = recording;
     this.blind = false;
     this.ended = true;
     this.branchedFrom = recording.meta.branchedFrom;
+    this.provenance = assess(recording, behaviourDigest(replay(recording).log));
+    this.annotations = recording.annotations ? cloneAnnotations(recording.annotations) : emptyAnnotations();
     this.seek(0);
+    this.marksChanged();
+    return this.provenance;
+  }
+
+  // -------------------------------------------------------------- marks ---
+
+  private marksChanged(): void {
+    for (const l of this.listeners) l.marks?.(this);
+  }
+
+  /** Mark a moment (default: now). Allowed in any mode but idle, including a blind session. */
+  mark(note?: string, tick: Tick = this.sim.tick): Mark | null {
+    if (this.mode === 'idle') return null;
+    const end = this.source && this.mode !== 'live' ? Math.max(this.source.endTick, this.sim.tick) : this.sim.tick;
+    const mark = addMark(this.annotations, Math.min(Math.max(0, tick), end), note, new Date().toISOString());
+    if (mark) this.marksChanged();
+    return mark;
+  }
+
+  annotate(id: string | number, note: string): Mark | null {
+    const mark = annotateMark(this.annotations, id, note) ?? null;
+    if (mark) this.marksChanged();
+    return mark;
+  }
+
+  unmark(id: string | number): boolean {
+    const removed = removeMark(this.annotations, id);
+    if (removed) this.marksChanged();
+    return removed;
+  }
+
+  /** Seek to a mark (pauses, like any seek). Returns the mark, or null if there is none by that id. */
+  seekMark(id: string | number): Mark | null {
+    const mark = findMark(this.annotations, id) ?? null;
+    if (mark) this.seek(mark.tick);
+    return mark;
   }
 
   // ---------------------------------------------------------- transport ---
@@ -131,7 +219,7 @@ export class SessionController {
 
   /** Rebuild the simulation at `tick` from the source recording. Leaves the session paused. */
   seek(tick: Tick): void {
-    if (!this.source) this.source = recordingOf(this.sim, { createdAt: new Date().toISOString() });
+    if (!this.source) this.source = this.freeze();
     const target = Math.max(0, Math.min(tick, this.source.endTick));
     this.sim = replay(this.source, target);
     this.replayCursor = this.source.inputs.findIndex((i) => i.tick >= target);
@@ -197,6 +285,14 @@ export class SessionController {
     this.branchedFrom = { digest: this.source.digest, atTick: this.sim.tick };
     this.source = null;
     this.ended = false;
+    // From here on this is a new session made by this build. Marks beyond the
+    // branch point name moments that no longer exist in it.
+    this.provenance = null;
+    const kept = marksUpTo(this.annotations, this.sim.tick);
+    if (kept.marks.length !== this.annotations.marks.length) {
+      this.annotations = kept;
+      this.marksChanged();
+    }
     for (const touch of this.sim.heldTouches()) {
       this.sim.enqueue({ tick: this.sim.tick, kind: 'up', touch, reed: 0, energy: 0 });
     }

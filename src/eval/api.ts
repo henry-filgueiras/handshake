@@ -19,10 +19,16 @@
 import type { CounterpartKind } from '../agents/types';
 import type { SessionController } from '../app/controller';
 import type { MappingName } from '../core/mapping';
-import { parseRecording, recordingOf, replay, type Recording } from '../core/recording';
+import { behaviourFingerprint } from '../core/fingerprint';
+import { buildIdentity, SIM_IDENTITY } from '../core/identity';
+import { SIM_MANIFEST } from '../core/manifest';
+import type { Mark } from '../core/marks';
+import { assess, type Assessment } from '../core/provenance';
+import { parseRecording, recordingOf, replay, RECORDING_VERSION, SUPPORTED_RECORDING_VERSIONS, type Recording } from '../core/recording';
 import { Simulation, type HumanInput, type SimConfig, type SimEvent } from '../core/simulation';
 import { TICK_HZ, type Tick } from '../core/time';
 import { energyAt, reedPoint, type Layout } from '../view/geometry';
+import { buildAudit, stringifyAudit, stringifyRecording, type Audit, type TraceLevel } from './audit';
 import { renderAudio, type AudioReport } from './audioProbe';
 import { internals, observe, observedPhrases, transcript, type InternalStats, type ObservableStats } from './metrics';
 import { Nobody, TurnTaker, Wanderer, type SyntheticHuman } from './participants';
@@ -262,7 +268,15 @@ const HELP = `handshake — evaluator API (all times in seconds; reeds are 0 = l
   probe({name: reeds, …}, opts)             counterfactual: run each phrase (plus silence) on a clone of this moment and
                                             compare what the other then does. Reports causal sensitivity to whether and
                                             to what you play. Does not disturb the session. (No participant could do this.)
-  bookmark(name) / goto(name)               save this moment / return to it and continue differently.
+  bookmark(name) / goto(name)               save this moment's whole state / return to it and continue differently.
+  mark(note, atSeconds) / marks()           flag a moment for later (default: now) as @m1, @m2, …; list them with their notes.
+  annotate(id, note) / unmark(id)           write or replace a mark's note / remove it. Marks never affect the simulation.
+  gotoMark(id)                              seek to a mark inside the record (paused; advance() follows the record from there).
+  exportRecording({audit, traces, text})    the session as a recording (compact: causes only), or with audit: true the audit
+                                            export: recording + verification + regenerated events and traces + summaries.
+  importRecording(json)                     open a recording or audit export; returns its compatibility assessment.
+  verify()                                  replay the current record and say whether it reproduces what was recorded.
+  identity() / selfCheck()                  this build's simulation and build identity / does this engine behave like the reference?
   stats({last}) / internals({last})         observable statistics / the organism's own (sealed while blind).
   transcript({last})                        who played what, as text.
   hear({last})                              re-render the last seconds of audio offline: levels, spectrum, spectrogram.
@@ -285,6 +299,16 @@ export interface EvalApi {
   probe(variants: Record<string, readonly (number | null)[]>, options?: PerturbOptions): ProbeResult;
   bookmark(name?: string): unknown;
   goto(name?: string): unknown;
+  mark(note?: string, atSeconds?: number): MarkView;
+  marks(): MarkView[];
+  annotate(id: string | number, note: string): MarkView;
+  unmark(id: string | number): { removed: boolean };
+  gotoMark(id: string | number): unknown;
+  exportRecording(options?: { audit?: boolean; traces?: TraceLevel; text?: boolean }): Recording | Audit | string;
+  importRecording(source: string | object): unknown;
+  verify(): Assessment;
+  identity(): unknown;
+  selfCheck(): unknown;
   stats(options?: { last?: number }): ObservableStats;
   internals(options?: { last?: number }): InternalStats | 'sealed';
   transcript(options?: { last?: number }): string;
@@ -301,6 +325,12 @@ export interface EvalApi {
   /** True once the evaluator has taken charge of the session's clock. */
   readonly engaged: boolean;
   setClock(mode: ClockMode): void;
+}
+
+export interface MarkView extends Mark {
+  /** How to cite it. */
+  ref: string;
+  atSeconds: number;
 }
 
 export interface EnsembleOptions {
@@ -359,6 +389,11 @@ export function createEvalApi(host: EvalHost): EvalApi {
     }
   };
 
+  const view = (m: Mark): MarkView => ({ ref: `@${m.id}`, ...m, atSeconds: seconds(m.tick) });
+  const requireOpen = (what: string): void => {
+    if (sealed()) throw new Error(`${what} is sealed while the session is blind: it would reveal the counterpart. end() first.`);
+  };
+
   const windowFrom = (last: number | undefined): Tick => (last === undefined ? 0 : Math.max(0, controller.sim.tick - ticksOf(last)));
 
   const api: EvalApi = {
@@ -410,6 +445,9 @@ export function createEvalApi(host: EvalHost): EvalApi {
         mapping: sim.config.mapping,
         notes: { you, other },
         bookmarks: [...bookmarks.keys()],
+        marks: controller.annotations.marks.map((m) => `@${m.id}`),
+        // Present only for a record opened from outside: does this replay reproduce it?
+        ...(controller.provenance && !sealed() ? { compatibility: controller.provenance.status, exploratory: controller.provenance.exploratory } : {}),
       };
     },
 
@@ -477,6 +515,82 @@ export function createEvalApi(host: EvalHost): EvalApi {
       applyClock();
       host.redraw();
       return api.state();
+    },
+
+    mark(note, atSeconds) {
+      requireSession();
+      const mark = controller.mark(note, atSeconds === undefined ? undefined : ticksOf(atSeconds));
+      if (!mark) throw new Error('could not place a mark');
+      return view(mark);
+    },
+
+    marks: () => controller.annotations.marks.map(view),
+
+    annotate(id, note) {
+      const mark = controller.annotate(id, note);
+      if (!mark) throw new Error(`no mark "${id}" (have: ${controller.annotations.marks.map((m) => '@' + m.id).join(', ') || 'none'})`);
+      return view(mark);
+    },
+
+    unmark: (id) => ({ removed: controller.unmark(id) }),
+
+    gotoMark(id) {
+      const mark = controller.seekMark(id);
+      if (!mark) throw new Error(`no mark "${id}" (have: ${controller.annotations.marks.map((m) => '@' + m.id).join(', ') || 'none'})`);
+      clock = 'manual';
+      engaged = true;
+      host.redraw();
+      return { ...(api.state() as object), at: view(mark), note: 'Paused at the mark inside the record. advance() follows the record; play()/perturb() branch from here.' };
+    },
+
+    exportRecording(options = {}) {
+      requireSession();
+      requireOpen('The recording');
+      const recording = controller.recording();
+      if (!options.audit) return options.text ? stringifyRecording(recording) : recording;
+      const audit = buildAudit(recording, { traces: options.traces, engine: typeof navigator === 'undefined' ? undefined : navigator.userAgent });
+      return options.text ? stringifyAudit(audit) : audit;
+    },
+
+    importRecording(source) {
+      const recording = parseRecording(typeof source === 'string' ? source : JSON.stringify(source));
+      host.start({ condition: recording.config.counterpart.kind, seed: recording.config.seed, mapping: recording.config.mapping });
+      const assessment = controller.load(recording);
+      clock = 'manual';
+      engaged = true;
+      host.redraw();
+      return { ...(api.state() as object), assessment, note: 'Paused at the start of the record. advance() follows it; gotoMark() seeks; play()/perturb() branch.' };
+    },
+
+    verify() {
+      requireSession();
+      requireOpen('Verification');
+      return assess(controller.recording());
+    },
+
+    identity() {
+      return {
+        sim: { ...SIM_IDENTITY },
+        build: { ...buildIdentity() },
+        recordingSchema: { writes: RECORDING_VERSION, reads: [...SUPPORTED_RECORDING_VERSIONS] },
+        reference: SIM_MANIFEST[SIM_IDENTITY.behaviour] ?? null,
+      };
+    },
+
+    selfCheck() {
+      const reference = SIM_MANIFEST[SIM_IDENTITY.behaviour];
+      const measured = behaviourFingerprint();
+      const ok = !!reference && reference.fingerprint === measured.fingerprint && reference.params === SIM_IDENTITY.params;
+      return {
+        ok,
+        verdict: ok
+          ? 'This engine reproduces the reference behaviour: recordings made by this simulation will replay identically here.'
+          : 'This engine does NOT reproduce the reference behaviour: recordings made elsewhere may replay differently here, and recordings made here may not replay elsewhere.',
+        expected: reference ? { fingerprint: reference.fingerprint, params: reference.params } : null,
+        measured: { fingerprint: measured.fingerprint, params: SIM_IDENTITY.params },
+        runs: measured.runs,
+        engine: typeof navigator === 'undefined' ? null : navigator.userAgent,
+      };
     },
 
     stats(options = {}) {
@@ -566,12 +680,12 @@ export function createEvalApi(host: EvalHost): EvalApi {
       if (!entry) throw new Error(`no fixture "${name}" (have: ${api.fixtures().join(', ')})`);
       const recording = parseRecording(await entry[1]());
       host.start({ condition: recording.config.counterpart.kind, seed: recording.config.seed, mapping: recording.config.mapping });
-      controller.load(recording);
+      const assessment = controller.load(recording);
       controller.seek(atSeconds === undefined ? recording.endTick : ticksOf(atSeconds));
       clock = 'manual';
       engaged = true;
       host.redraw();
-      return { ...(api.state() as object), note: 'Paused inside a recording. advance() follows it; play()/perturb() branch from here.' };
+      return { ...(api.state() as object), compatibility: assessment.status, note: 'Paused inside a recording. advance() follows it; play()/perturb() branch from here.' };
     },
 
     overlay(on) {

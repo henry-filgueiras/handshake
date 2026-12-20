@@ -335,7 +335,119 @@ await section('evaluator realtime', async () => {
   check('no console errors (real-time evaluator)', errors.length === 0, errors.join(' | '));
 });
 
-// 8. Hosting --------------------------------------------------------------------
+// 8. Identity, export/import, marks ------------------------------------------
+await section('identity and marks', async () => {
+  const { page, errors } = await open('?eval=1&seed=3');
+  await page.waitForFunction(() => window.handshakeReady === true);
+  const h = (fn, arg) => page.evaluate(fn, arg);
+
+  const id = await h(() => window.handshake.identity());
+  check('the build states its version, source revision and simulation identity', /^\d+\.\d+\.\d+$/.test(id.build.app) && /^[0-9a-f]{40}$/.test(id.build.commit) && id.sim.behaviour >= 1 && /^[0-9a-f]{8}$/.test(id.sim.params), `v${id.build.app} ${id.build.commit.slice(0, 7)}${id.build.dirty ? '+dirty' : ''} · behaviour ${id.sim.behaviour} · params ${id.sim.params}`);
+  const self = await h(() => window.handshake.selfCheck());
+  check('self-check: this browser reproduces the reference behaviour fingerprint', self.ok === true, `${self.measured.fingerprint} vs ${self.expected?.fingerprint}`);
+
+  // The same script as section 6, but with every diagnostic view opened along the way.
+  await page.keyboard.press('o');
+  const reports = [];
+  for (const tab of ['motifs', 'conventions', 'policy', 'frames', 'log', 'marks', 'session', 'inspect']) {
+    await page.click(`[data-tab="${tab}"]`);
+    if (reports.length < 3) reports.push(await h(() => window.handshake.perturb([8, 10, 12], { listen: 6 })));
+  }
+  const plain = await (async () => {
+    const two = await open('?eval=1&seed=3');
+    await two.page.waitForFunction(() => window.handshakeReady === true);
+    const out = [];
+    for (let i = 0; i < 3; i++) out.push(await two.page.evaluate(() => window.handshake.perturb([8, 10, 12], { listen: 6 })));
+    return out;
+  })();
+  check('opening the observatory and every tab does not change what the organism does', JSON.stringify(reports) === JSON.stringify(plain) && reports.length === 3);
+
+  const before = await h(() => window.handshake.exportRecording());
+  const m1 = await h(() => window.handshake.mark('I thought it was waiting for me to finish.'));
+  await h(() => window.handshake.mark(undefined, 4.5));
+  await h(() => window.handshake.annotate('@m2', 'It repeated something I played earlier.'));
+  await page.keyboard.press('m');
+  const marks = await h(() => window.handshake.marks());
+  check('marks get short stable ids, at the moment given, by API and by the M key', m1.ref === '@m1' && marks.map((m) => m.id).sort().join() === 'm1,m2,m3' && marks.find((m) => m.id === 'm2').atSeconds === 4.5, marks.map((m) => `${m.ref}@${m.atSeconds}s`).join(' '));
+  const after = await h(() => window.handshake.exportRecording());
+  check('marking leaves inputs and the behavioural digest unchanged', after.digest === before.digest && JSON.stringify(after.inputs) === JSON.stringify(before.inputs) && after.annotations.marks.length === 3 && before.annotations === undefined, after.digest);
+  check('a new recording carries schema, simulation and build identity', after.version === 2 && after.sim.behaviour === id.sim.behaviour && after.build.commit === id.build.commit && typeof after.meta.engine === 'string');
+
+  await page.click('[data-tab="marks"]');
+  await page.waitForTimeout(350);
+  const listed = await page.evaluate(() => [...document.querySelectorAll('.obs-marks [data-mark]')].map((a) => a.textContent));
+  await page.click('.obs-marks [data-mark="m2"]');
+  const at = await h(() => window.handshake.state());
+  check('the observatory lists marks and seeks to one on click', listed.length === 3 && at.seconds === 4.5 && at.mode === 'paused', `${listed.join(' ')} → ${at.seconds}s`);
+  await page.fill('.obs-marks [data-note="m3"]', 'typed in the observatory');
+  await page.keyboard.press('Enter');
+  check('a note typed in the observatory is kept', (await h(() => window.handshake.marks())).find((m) => m.id === 'm3').note === 'typed in the observatory');
+
+  const text = await h(() => window.handshake.exportRecording({ text: true }));
+  const audit = await h(() => window.handshake.exportRecording({ audit: true }));
+  check('audit export: verified, with regenerated events, decisions and annotated marks', audit.format === 'handshake-audit' && audit.verification.status === 'reproduced' && audit.regenerated.counts.decision >= 3 && audit.marks.length === 3 && audit.session.clock.tickHz === 100 && audit.recording.digest === after.digest, `${audit.regenerated.events.length} events, ${Math.round(JSON.stringify(audit).length / 1024)} kB vs recording ${Math.round(text.length / 1024)} kB`);
+
+  // Round trip into a fresh page.
+  const brief = (a) => JSON.stringify([a.next, a.marks.map((m) => [m.id, m.tick, m.note ?? null, m.createdAt ?? null])]);
+  const fresh = await open('?eval=1&seed=99');
+  await fresh.page.waitForFunction(() => window.handshakeReady === true);
+  const f = (fn, arg) => fresh.page.evaluate(fn, arg);
+  const imported = await f((t) => window.handshake.importRecording(t), text);
+  const back = await f(() => window.handshake.exportRecording());
+  check('export → import in a fresh page: reproduced, with every mark and note intact', imported.assessment.status === 'reproduced' && imported.seed === 3 && back.digest === after.digest && brief(back.annotations) === brief((await h(() => window.handshake.exportRecording())).annotations) && back.annotations.marks.length === 3, imported.assessment.headline);
+  const fromAudit = await f((a) => window.handshake.importRecording(a), audit);
+  check('an audit export can itself be imported', fromAudit.assessment.status === 'reproduced');
+  const gone = await f(() => window.handshake.gotoMark('m1'));
+  check('gotoMark seeks to the marked moment in an imported record', gone.seconds === m1.atSeconds && gone.mode === 'paused');
+
+  // Deliberately altered files.
+  const altered = JSON.parse(text);
+  altered.inputs[0].reed = (altered.inputs[0].reed + 3) % 21;
+  const bad = await f((r) => window.handshake.importRecording(r), altered);
+  await fresh.page.keyboard.press('o');
+  await fresh.page.waitForTimeout(400);
+  const badge = await fresh.page.evaluate(() => { const el = document.querySelector('[data-el="caveat"]'); return { hidden: el.hidden, text: el.textContent }; });
+  check('an altered recording opens only as an exploratory replay, and the observatory says so', bad.assessment.status === 'digest-mismatch' && bad.exploratory === true && !badge.hidden && /exploratory replay/.test(badge.text), `${bad.assessment.status} · "${badge.text}"`);
+  if (shots) await fresh.page.screenshot({ path: `${shots}/exploratory.png` });
+  const other = await f((t) => { const r = JSON.parse(t); r.sim.behaviour += 1; r.digest = '0badc0de'; return window.handshake.importRecording(r).assessment; }, text);
+  check('a recording from a different simulation behaviour is identified as such', other.status === 'sim-mismatch' && other.identity === 'mismatch' && /behaviour version/.test(other.detail.join(' ')), other.headline);
+  const refused = await f((t) => { const r = JSON.parse(t); r.version = 99; try { window.handshake.importRecording(r); return 'accepted'; } catch (e) { return e.message; } }, text);
+  const stillThere = await f(() => window.handshake.state());
+  check('an unsupported schema is refused and the open session is left alone', /unsupported recording schema 99/.test(refused) && stillThere.compatibility === 'sim-mismatch', refused);
+
+  const legacy = await f(() => window.handshake.load('turn-taking', 30));
+  await fresh.page.click('[data-tab="session"]');
+  await fresh.page.waitForTimeout(400);
+  const panel = await fresh.page.evaluate(() => ({ body: document.querySelector('.obs-body').innerText, badge: document.querySelector('[data-el="caveat"]').textContent }));
+  check('a bundled schema-1 recording is shown as reproduced with unknown provenance', legacy.compatibility === 'legacy-reproduced' && /provenance unknown/.test(panel.badge) && /not recorded/.test(panel.body), panel.badge);
+  check('the observatory Session tab gives the build identity and a self-check', new RegExp(id.build.commit.slice(0, 12)).test(panel.body) && /simulation behaviour/i.test(panel.body));
+  await fresh.page.click('[data-do="selfcheck"]');
+  await fresh.page.waitForTimeout(400);
+  check('self-check from the observatory passes', /✓ [0-9a-f]{8}/.test(await fresh.page.evaluate(() => document.querySelector('.obs-body').innerText)));
+  if (shots) await fresh.page.screenshot({ path: `${shots}/session-tab.png` });
+  check('no console errors (identity and marks)', errors.length === 0 && fresh.errors.length === 0, [...errors, ...fresh.errors].join(' | '));
+});
+
+// 9. Marking during performance -------------------------------------------------
+await section('marking while playing', async () => {
+  const { page, errors } = await open('?condition=blind&seed=5');
+  await begin(page);
+  const text0 = await page.evaluate(() => document.body.innerText);
+  await page.waitForTimeout(300);
+  await page.keyboard.press('m');
+  await page.waitForTimeout(150);
+  const s = await page.evaluate(() => ({ marks: window.handshake.marks(), flashed: document.getElementById('menu-dot').classList.contains('marked'), mode: window.handshake.state().mode, text: document.body.innerText }));
+  check('M places a mark during a live blind session without pausing it or putting words on screen', s.marks.length === 1 && s.marks[0].tick > 20 && s.flashed && s.mode === 'live' && s.text === text0, JSON.stringify(s.marks[0]));
+  await page.click('#menu-dot'); await page.click('#menu [data-action="mark"]');
+  check('the corner menu offers the same for touch screens', (await page.evaluate(() => window.handshake.marks().length)) === 2);
+  const sealed = await page.evaluate(() => { try { window.handshake.exportRecording(); return 'exported'; } catch (e) { return e.message; } });
+  check('a blind session cannot be exported through the evaluator API until it is ended', /sealed/.test(sealed), sealed);
+  const ended = await page.evaluate(() => { window.handshake.end(); const r = window.handshake.exportRecording(); return { marks: r.annotations.marks.length, blind: r.meta.blind, status: window.handshake.verify().status }; });
+  check('after ending, the recording has the marks made while blind and verifies', ended.marks === 2 && ended.blind === true && ended.status === 'reproduced', JSON.stringify(ended));
+  check('no console errors (marking)', errors.length === 0, errors.join(' | '));
+});
+
+// 10. Hosting ------------------------------------------------------------------
 check(`every request stayed inside ${new URL(base).pathname} and succeeded`, strays.length === 0 && site.misses.length === 0, [...new Set([...strays, ...site.misses.map((m) => 'server 404: ' + m)])].slice(0, 6).join(' | '));
 
 await browser.close();

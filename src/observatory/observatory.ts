@@ -12,7 +12,12 @@ import type { CounterpartKind } from '../agents/types';
 import type { SessionController } from '../app/controller';
 import type { SessionRequest } from '../app/main';
 import { MAPPING_NAMES, type MappingName } from '../core/mapping';
-import { behaviourDigest, parseRecording, replay, type Recording } from '../core/recording';
+import { behaviourFingerprint } from '../core/fingerprint';
+import { buildIdentity, describeSim, SIM_IDENTITY } from '../core/identity';
+import { SIM_MANIFEST } from '../core/manifest';
+import { assess } from '../core/provenance';
+import { parseRecording, RECORDING_VERSION, replay, SUPPORTED_RECORDING_VERSIONS, type Recording } from '../core/recording';
+import { buildAudit, stringifyAudit, stringifyRecording } from '../eval/audit';
 import type { SimEvent } from '../core/simulation';
 import { TICK_HZ } from '../core/time';
 import { clock, esc, f2, renderDecision, shapeGlyph } from './inspector';
@@ -24,7 +29,8 @@ const FIXTURES = import.meta.glob('../../fixtures/*.json', { query: '?raw', impo
   () => Promise<string>
 >;
 
-type Tab = 'inspect' | 'motifs' | 'conventions' | 'policy' | 'frames' | 'log' | 'session';
+type Tab = 'inspect' | 'motifs' | 'conventions' | 'policy' | 'frames' | 'log' | 'marks' | 'session';
+const REPOSITORY = 'https://github.com/henry-filgueiras/handshake';
 const TABS: { key: Tab; label: string }[] = [
   { key: 'inspect', label: 'Inspect' },
   { key: 'motifs', label: 'Motifs' },
@@ -32,6 +38,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'policy', label: 'Policy' },
   { key: 'frames', label: 'Frames & timing' },
   { key: 'log', label: 'Log' },
+  { key: 'marks', label: 'Marks' },
   { key: 'session', label: 'Session' },
 ];
 
@@ -55,6 +62,8 @@ export class Observatory {
   private dirty = true;
   private lastInspectKey = '';
   private verifyText = '';
+  private selfCheckText = '';
+  private attention: { sim: unknown; tick: number; reed: number | null } | null = null;
   private perf = { fps: 0, voices: 0 };
   private built = false;
   /** Re-render the body even if a form field in it has focus (after an explicit action). */
@@ -65,6 +74,7 @@ export class Observatory {
     badge: HTMLElement;
     time: HTMLElement;
     condition: HTMLElement;
+    caveat: HTMLElement;
     play: HTMLButtonElement;
     branch: HTMLButtonElement;
     follow: HTMLButtonElement;
@@ -83,7 +93,11 @@ export class Observatory {
     this.timeline = new Timeline(controller.sim.config.siteCount, () => this.index);
     this.timeline.onSelectDecision = (id) => this.selectDecision(id);
     this.timeline.onSeek = (tick) => controller.seek(tick);
+    this.timeline.marks = () => controller.annotations.marks;
     controller.listen({
+      marks: () => {
+        this.dirty = true;
+      },
       reset: () => {
         this.dirty = true;
       },
@@ -113,10 +127,14 @@ export class Observatory {
 
   attentionReed(): number | null {
     if (this.controller.blind) return null;
-    const snap = this.controller.sim.counterpart.snapshot() as Partial<AdaptiveSnapshot>;
-    if (snap.kind !== 'adaptive' || snap.attention === undefined) return null;
+    // Called every frame; a snapshot copies the organism's whole memory, so take one per tick at most.
+    const sim = this.controller.sim;
+    if (this.attention && this.attention.sim === sim && this.attention.tick === sim.tick) return this.attention.reed;
+    const snap = sim.counterpart.snapshot() as Partial<AdaptiveSnapshot>;
     // Attention is a position in the organism's frame; show it where that site sits for the human.
-    return this.controller.sim.mapping.toReed(Math.round(snap.attention));
+    const reed = snap.kind !== 'adaptive' || snap.attention === undefined ? null : sim.mapping.toReed(Math.round(snap.attention));
+    this.attention = { sim, tick: sim.tick, reed };
+    return reed;
   }
 
   /** The log to show: the whole recording when one is being reviewed, else the live log. */
@@ -183,6 +201,7 @@ export class Observatory {
         <h2>Observatory</h2>
         <span class="obs-badge" data-el="badge"></span>
         <span class="obs-mono" data-el="time"></span>
+        <span class="obs-badge caveat" data-el="caveat" hidden></span>
         <span class="obs-spacer"></span>
         <span class="obs-mono obs-dim" data-el="condition"></span>
         <button data-do="close" title="Close (O or Esc)">×</button>
@@ -216,6 +235,7 @@ export class Observatory {
       badge: el('badge'),
       time: el('time'),
       condition: el('condition'),
+      caveat: el('caveat'),
       play: el('play'),
       branch: el('branch'),
       follow: el('follow'),
@@ -306,6 +326,14 @@ export class Observatory {
     this.els.time.textContent = `${clock(c.sim.tick)}${end}  ·  tick ${c.sim.tick}`;
     const cfg = c.sim.config;
     this.els.condition.textContent = `${cfg.counterpart.kind} · seed ${cfg.seed} · ${cfg.mapping}`;
+    // A record that does not replay to what was recorded is shown, but never unlabelled.
+    const p = reviewing ? c.provenance : null;
+    this.els.caveat.hidden = !p || p.status === 'reproduced';
+    if (p) {
+      this.els.caveat.textContent = p.exploratory ? 'exploratory replay — not the recorded behaviour' : p.status === 'legacy-reproduced' ? 'reproduced · provenance unknown' : 'reproduced · different simulation';
+      this.els.caveat.classList.toggle('warn', p.exploratory);
+      this.els.caveat.title = [p.headline, ...p.detail].join('\n');
+    }
     this.els.play.textContent = c.mode === 'paused' ? '▶' : '⏸';
     this.els.play.disabled = c.mode === 'paused' && c.ended && (!c.source || c.sim.tick >= c.source.endTick);
     this.els.branch.disabled = !reviewing;
@@ -338,6 +366,8 @@ export class Observatory {
     const t0 = this.timeline.viewEnd - this.timeline.span;
     ctx.strokeStyle = 'rgba(196,208,216,0.45)';
     ctx.strokeRect((Math.max(0, t0) / end) * w + 0.5, 0.5, Math.max(2, ((this.timeline.viewEnd - Math.max(0, t0)) / end) * w), h - 1);
+    ctx.fillStyle = '#e8d9ff';
+    for (const mark of this.controller.annotations.marks) ctx.fillRect((mark.tick / end) * w - 0.5, 0, 2, h);
     ctx.fillStyle = '#fff';
     ctx.fillRect((this.controller.sim.tick / end) * w, 0, 1, h);
   }
@@ -362,7 +392,7 @@ export class Observatory {
     // Keep form state on the session tab while time advances.
     const focused = document.activeElement;
     const editing = focused instanceof HTMLInputElement || focused instanceof HTMLSelectElement;
-    if (this.tab === 'session' && body.dataset.tab === 'session' && editing && body.contains(focused) && !this.forceBody) return;
+    if ((this.tab === 'session' || this.tab === 'marks') && body.dataset.tab === this.tab && editing && body.contains(focused) && !this.forceBody) return;
     this.forceBody = false;
     const scroll = body.scrollTop;
     body.dataset.tab = this.tab;
@@ -377,7 +407,9 @@ export class Observatory {
               ? this.renderFrames()
               : this.tab === 'log'
                 ? this.renderLog()
-                : this.renderSession();
+                : this.tab === 'marks'
+                  ? this.renderMarks()
+                  : this.renderSession();
     body.scrollTop = scroll;
   }
 
@@ -545,6 +577,68 @@ export class Observatory {
     }
   }
 
+  private renderMarks(): string {
+    const c = this.controller;
+    const rows = c.annotations.marks
+      .map(
+        (m) =>
+          `<tr><td><a href="#" data-mark="${m.id}" title="Seek to this moment" style="color:var(--teal)">@${m.id}</a></td><td>${clock(m.tick)}</td><td class="wrap"><input type="text" data-note="${m.id}" value="${esc(m.note ?? '')}" maxlength="2000" placeholder="what did you notice?" aria-label="Note for mark ${m.id}"></td><td><button data-unmark="${m.id}" title="Remove this mark" aria-label="Remove mark ${m.id}">×</button></td></tr>`,
+      )
+      .join('');
+    return `
+      <p><button data-do="mark">mark this moment</button> <span class="obs-dim">cursor at ${clock(c.sim.tick)} · press <b>M</b> at any time, including while playing</span></p>
+      ${rows ? `<table class="obs-table obs-marks"><thead><tr><th>mark</th><th>at</th><th style="text-align:left">note</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="obs-dim">No marks yet.</p>'}
+      <p class="obs-note">A mark names a moment of simulation time; the note is yours. Marks travel with exported recordings and can be cited as @m1, @m2, … They are not shown to the organism, are not part of the behavioural digest, and removing one never frees its number for reuse.</p>`;
+  }
+
+  private renderProvenance(): string {
+    const c = this.controller;
+    const p = c.provenance;
+    if (!c.source) return '<p class="obs-dim">A live session, being recorded by this build. Nothing to verify until it is ended or exported.</p>';
+    if (!p) return `<p class="obs-dim">Recorded in this page by this build${c.branchedFrom ? ', as a branch of another session' : ''}.</p>`;
+    const by = p.recordedBy;
+    const commit = by.build && by.build.commit !== 'unknown' ? `<a href="${REPOSITORY}/tree/${esc(by.build.commit)}" target="_blank" rel="noopener" style="color:var(--teal)">${esc(by.build.commit.slice(0, 7))}</a>${by.build.dirty ? ' + uncommitted changes' : ''}` : 'not recorded';
+    return `
+      <p class="${p.exploratory ? 'obs-warn' : 'obs-ok'}">${esc(p.headline)}</p>
+      ${p.detail.map((d) => `<p class="obs-dim">${esc(d)}</p>`).join('')}
+      <table class="obs-table narrow"><tbody>
+        <tr><td>status</td><td>${p.status}</td></tr>
+        <tr><td>recording schema</td><td>${by.schema}</td></tr>
+        <tr><td>recorded by simulation</td><td>${by.sim ? esc(describeSim(by.sim)) : 'not recorded'}</td></tr>
+        <tr><td>recorded by build</td><td>${by.build ? `${esc(by.build.app === 'unknown' ? 'unversioned' : 'v' + by.build.app)} · ` : ''}${commit}</td></tr>
+        ${by.engine ? `<tr><td>recorded in</td><td class="wrap">${esc(by.engine)}</td></tr>` : ''}
+        <tr><td>digest recorded / replayed</td><td>${p.digest.recorded} / ${p.digest.replayed}</td></tr>
+      </tbody></table>`;
+  }
+
+  private renderBuild(): string {
+    const build = buildIdentity();
+    const reference = SIM_MANIFEST[SIM_IDENTITY.behaviour];
+    const commit = build.commit === 'unknown' ? 'unknown' : `<a href="${REPOSITORY}/tree/${esc(build.commit)}" target="_blank" rel="noopener" style="color:var(--teal)">${esc(build.commit.slice(0, 12))}</a>${build.dirty ? ' + uncommitted changes' : ''}`;
+    return `
+      <h4>This build</h4>
+      <table class="obs-table narrow" data-el="build"><tbody>
+        <tr><td>application</td><td>${esc(build.app === 'unknown' ? 'unversioned' : 'v' + build.app)}</td></tr>
+        <tr><td>source revision</td><td>${commit}</td></tr>
+        <tr><td>simulation behaviour</td><td>version ${SIM_IDENTITY.behaviour}</td></tr>
+        <tr><td>parameters</td><td>${SIM_IDENTITY.params}</td></tr>
+        <tr><td>behaviour fingerprint (reference)</td><td>${reference ? reference.fingerprint : 'none'}</td></tr>
+        <tr><td>recording schema</td><td>writes ${RECORDING_VERSION} · reads ${SUPPORTED_RECORDING_VERSIONS.join(', ')}</td></tr>
+        <tr><td>logical clock</td><td>${SIM_IDENTITY.tickHz} ticks per second</td></tr>
+      </tbody></table>
+      <p><button data-do="selfcheck" title="Run the reference battery in this browser and compare with the manifest">self-check this browser</button> <span class="obs-mono">${esc(this.selfCheckText)}</span></p>
+      <p class="obs-note">Only the simulation behaviour version and parameters decide whether a recording means the same thing here. The application version and revision say which code to return to.</p>`;
+  }
+
+  private download(text: string, name: string): void {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = name;
+    a.click();
+    // Revoked on a later turn: some browsers begin the download asynchronously.
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  }
+
   private renderSession(): string {
     const c = this.controller;
     const cfg = c.sim.config;
@@ -559,12 +653,17 @@ export class Observatory {
         <tr><td>counterpart</td><td>${cfg.counterpart.kind}${src?.meta.blind ? ' <span class="obs-dim">(was blind to the participant)</span>' : ''}</td></tr>
         <tr><td>seed</td><td>${cfg.seed}</td></tr>
         <tr><td>frame mapping</td><td>${cfg.mapping}</td></tr>
+        <tr><td>duration</td><td>${clock(src ? src.endTick : c.sim.tick)} <span class="obs-dim">(${src ? src.endTick : c.sim.tick} ticks)</span></td></tr>
         <tr><td>inputs recorded</td><td>${src ? src.inputs.length : c.sim.inputs.length}</td></tr>
+        <tr><td>marks</td><td>${c.annotations.marks.length}</td></tr>
         ${src ? `<tr><td>recording digest</td><td>${src.digest}</td></tr>` : ''}
         ${src?.meta.label ? `<tr><td>label</td><td class="wrap">${esc(src.meta.label)}</td></tr>` : ''}
         ${c.branchedFrom ? `<tr><td>branched from</td><td>${c.branchedFrom.digest} at ${clock(c.branchedFrom.atTick)}</td></tr>` : ''}
       </tbody></table>
-      <p><button data-do="end"${c.ended ? ' disabled' : ''}>end session</button> <button data-do="export">export recording</button> <button data-do="import">import…</button> <button data-do="verify"${src ? '' : ' disabled'}>verify replay</button> <span class="obs-mono">${esc(this.verifyText)}</span><input type="file" accept="application/json,.json" data-el="file" hidden></p>
+      <p><button data-do="end"${c.ended ? ' disabled' : ''}>end session</button> <button data-do="export" title="Compact: configuration, seed, your inputs, marks. Everything else is regenerated on replay.">export recording</button> <button data-do="audit" title="For an auditor: the recording plus verification, regenerated events and decision traces, and summaries.">export audit</button> <button data-do="import">import…</button> <button data-do="verify"${src ? '' : ' disabled'}>verify replay</button><input type="file" accept="application/json,.json" data-el="file" hidden></p>
+      <p class="obs-mono wrap" data-el="verify">${esc(this.verifyText)}</p>
+      <h4>Provenance</h4>
+      ${this.renderProvenance()}
       <h4>Bundled recordings</h4>
       <p>${fixtures}</p>
       <p class="obs-dim">Synthetic sessions (a scripted participant, the adaptive organism). Load one, press ▶, and touch the instrument at any moment to branch.</p>
@@ -582,7 +681,8 @@ export class Observatory {
         <tr><td>simulation cost</td><td>${c.simMicrosPerTick.toFixed(1)} µs / tick</td></tr>
         <tr><td>audio voices</td><td>${this.perf.voices}</td></tr>
         <tr><td>events in log</td><td>${this.index.log.length}</td></tr>
-      </tbody></table>`;
+      </tbody></table>
+      ${this.renderBuild()}`;
   }
 
   // -------------------------------------------------------------- events ---
@@ -595,13 +695,15 @@ export class Observatory {
     } else if (target.dataset.el === 'file') {
       const file = (target as HTMLInputElement).files?.[0];
       if (file) void file.text().then((text) => this.loadText(text));
+    } else if (target.dataset.note) {
+      this.controller.annotate(target.dataset.note, (target as HTMLInputElement).value);
     }
   }
 
   private loadText(text: string): void {
     try {
-      this.controller.load(parseRecording(text));
-      this.verifyText = '';
+      const assessment = this.controller.load(parseRecording(text));
+      this.verifyText = assessment.headline;
       this.selectedDecision = null;
       this.timeline.selectedDecision = null;
       this.timeline.follow = true;
@@ -618,6 +720,17 @@ export class Observatory {
     if (decision) {
       e.preventDefault();
       this.selectDecision(Number(decision.dataset.decision));
+      return;
+    }
+    const markLink = target.closest<HTMLElement>('[data-mark]');
+    if (markLink) {
+      e.preventDefault();
+      if (c.seekMark(markLink.dataset.mark as string)) this.timeline.follow = true;
+      return;
+    }
+    if (target.dataset.unmark) {
+      c.unmark(target.dataset.unmark);
+      this.forceBody = true;
       return;
     }
     const row = target.closest<HTMLElement>('[data-log]');
@@ -648,12 +761,14 @@ export class Observatory {
         break;
       case 'export': {
         const recording = c.recording();
-        const blob = new Blob([JSON.stringify(recording)], { type: 'application/json' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `handshake-${recording.config.counterpart.kind}-${recording.config.seed}-${recording.digest}.json`;
-        a.click();
-        URL.revokeObjectURL(a.href);
+        this.download(stringifyRecording(recording), `handshake-${recording.config.counterpart.kind}-${recording.config.seed}-${recording.digest}.json`);
+        break;
+      }
+      case 'audit': {
+        const recording = c.recording();
+        const audit = buildAudit(recording, { engine: navigator.userAgent });
+        this.download(stringifyAudit(audit), `handshake-audit-${recording.config.counterpart.kind}-${recording.config.seed}-${recording.digest}.json`);
+        this.verifyText = `audit exported · ${audit.verification.headline}`;
         break;
       }
       case 'import':
@@ -661,8 +776,20 @@ export class Observatory {
         break;
       case 'verify': {
         if (!c.source) break;
-        const digest = behaviourDigest(replay(c.source).log);
-        this.verifyText = digest === c.source.digest ? `✓ replay reproduces digest ${digest}` : `✗ replay gave ${digest}, recording says ${c.source.digest}`;
+        const assessment = assess(c.source);
+        this.verifyText = `${assessment.exploratory ? '✗' : '✓'} ${assessment.headline}`;
+        break;
+      }
+      case 'mark':
+        c.mark();
+        break;
+      case 'selfcheck': {
+        const reference = SIM_MANIFEST[SIM_IDENTITY.behaviour];
+        const measured = behaviourFingerprint();
+        this.selfCheckText =
+          reference && reference.fingerprint === measured.fingerprint && reference.params === SIM_IDENTITY.params
+            ? `✓ ${measured.fingerprint}: this browser reproduces the reference behaviour`
+            : `✗ measured ${measured.fingerprint}, reference ${reference?.fingerprint ?? 'none'}: recordings may not replay identically in this browser`;
         break;
       }
       case 'new':

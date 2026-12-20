@@ -103,6 +103,33 @@ body {
 #menu-dot:focus-visible {
   opacity: 0.8;
 }
+/* A mark was placed: the dot answers once, briefly, and says nothing else. */
+#menu-dot.marked::after {
+  animation: marked 0.9s ease-out;
+}
+@keyframes marked {
+  0% {
+    box-shadow: 0 0 0 0 rgba(232, 217, 255, 0.9);
+    background: #e8d9ff;
+  }
+  100% {
+    box-shadow: 0 0 0 12px rgba(232, 217, 255, 0);
+  }
+}
+#menu button:focus-visible,
+#begin:focus-visible {
+  outline: 1px solid var(--dim);
+  outline-offset: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  #begin,
+  #begin span,
+  #menu-dot,
+  #menu-dot.marked::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
 
 #menu {
   position: fixed;
@@ -188,6 +215,34 @@ body {
 .obs-badge.replay {
   color: var(--teal);
   border-color: rgba(104, 226, 200, 0.4);
+}
+.obs-badge.caveat {
+  color: var(--bone);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  cursor: help;
+}
+.obs-badge.caveat.warn {
+  color: #ff9a8f;
+  border-color: rgba(255, 120, 110, 0.55);
+}
+.obs-badge[hidden] {
+  display: none;
+}
+.obs-warn {
+  color: #ff9a8f;
+}
+.obs-ok {
+  color: var(--teal);
+}
+.obs-marks input[type='text'] {
+  width: 100%;
+  min-width: 12ch;
+}
+.obs-marks td.wrap {
+  width: 100%;
 }
 .obs-spacer {
   flex: 1;

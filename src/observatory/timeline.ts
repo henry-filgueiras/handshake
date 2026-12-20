@@ -9,6 +9,7 @@
  *   state           stamina and detection threshold
  */
 import { FRAME_NAMES } from '../agents/trace';
+import type { Mark } from '../core/marks';
 import type { Tick } from '../core/time';
 import { TICK_HZ } from '../core/time';
 import { lowerBound, type LogIndex } from './logIndex';
@@ -27,6 +28,7 @@ const AXIS = 16;
 const AMBER = '#f6b266';
 const TEAL = '#68e2c8';
 const BONE = '#c4d0d8';
+const MARK = '#e8d9ff';
 const FRAME_COLOURS = { alternate: '#68e2c8', together: '#f6b266', absent: '#56606a' } as const;
 
 export class Timeline {
@@ -39,6 +41,8 @@ export class Timeline {
   selectedDecision: number | null = null;
   onSelectDecision: (decisionId: number) => void = () => undefined;
   onSeek: (tick: Tick) => void = () => undefined;
+  /** Marked moments to flag (core/marks.ts). */
+  marks: () => readonly Mark[] = () => [];
 
   private readonly ctx: CanvasRenderingContext2D;
   private width = 0;
@@ -55,6 +59,10 @@ export class Timeline {
     this.canvas.addEventListener('pointerdown', this.onDown);
     this.canvas.addEventListener('pointermove', this.onMove);
     this.canvas.addEventListener('pointerup', this.onUp);
+    // A cancelled touch must not leave a drag in progress.
+    const abandon = (): void => void (this.drag = null);
+    this.canvas.addEventListener('pointercancel', abandon);
+    this.canvas.addEventListener('lostpointercapture', abandon);
     this.canvas.addEventListener('dblclick', (e) => this.onSeek(Math.round(this.tickAt(e.offsetX))));
   }
 
@@ -403,6 +411,21 @@ export class Timeline {
     ctx.moveTo(cx + 0.5, 0);
     ctx.lineTo(cx + 0.5, axisY - LANE_GAP);
     ctx.stroke();
+
+    // Marked moments: a dashed line through every lane, labelled with its id.
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = MARK;
+    ctx.fillStyle = MARK;
+    for (const mark of this.marks()) {
+      if (mark.tick < t0 || mark.tick > t1) continue;
+      const x = this.xOf(mark.tick);
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, axisY - LANE_GAP);
+      ctx.stroke();
+      ctx.fillText(`@${mark.id}`, x + 3, 6);
+    }
+    ctx.setLineDash([]);
     ctx.restore();
   }
 }

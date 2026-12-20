@@ -8,6 +8,7 @@ import type { CounterpartSpec } from '../agents/factory';
 import type { CounterpartKind } from '../agents/types';
 import { AudioEngine, type VoiceHandle } from '../audio/engine';
 import { MAPPING_NAMES, type MappingName } from '../core/mapping';
+import { assess } from '../core/provenance';
 import { behaviourDigest, parseRecording, recordingOf, replay } from '../core/recording';
 import { Rng } from '../core/rng';
 import { commandsOf, type SimConfig, type SimEvent } from '../core/simulation';
@@ -224,9 +225,22 @@ beginButton.addEventListener('click', () => void begin(), { once: true });
 
 function syncMenu(): void {
   const q = (action: string): HTMLButtonElement => menu.querySelector(`[data-action="${action}"]`) as HTMLButtonElement;
+  q('mark').hidden = controller.mode === 'idle';
   q('end').hidden = controller.ended || controller.mode === 'idle';
   q('observatory').hidden = controller.blind;
   q('again').hidden = !controller.ended;
+}
+
+/**
+ * Mark the present moment (core/marks.ts). Deliberately quiet: no text, no
+ * panel; the corner dot answers once. Works in a blind session too, since a
+ * mark records only that the participant noticed something, and when.
+ */
+function placeMark(): void {
+  if (!controller.mark()) return;
+  menuDot.classList.remove('marked');
+  void menuDot.offsetWidth; // restart the animation if marks come in quick succession
+  menuDot.classList.add('marked');
 }
 
 menuDot.addEventListener('click', () => {
@@ -236,7 +250,8 @@ menuDot.addEventListener('click', () => {
 
 menu.addEventListener('click', (event) => {
   const action = (event.target as HTMLElement).dataset.action;
-  if (action === 'end') {
+  if (action === 'mark') placeMark();
+  else if (action === 'end') {
     controller.end();
     if (!observatory.open) observatory.toggle();
   } else if (action === 'observatory') observatory.toggle();
@@ -251,7 +266,9 @@ window.addEventListener('keydown', (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   const target = event.target as HTMLElement;
   if (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA') return;
-  if (event.key === 'o' || event.key === 'O' || event.key === '`') {
+  if (event.key === 'm' || event.key === 'M') {
+    if (!event.repeat) placeMark();
+  } else if (event.key === 'o' || event.key === 'O' || event.key === '`') {
     if (controller.mode === 'idle') return;
     observatory.toggle();
   } else if (event.key === ' ' && observatory.open) {
@@ -277,12 +294,16 @@ document.addEventListener('visibilitychange', () => {
     }
     void audio?.suspend();
   } else {
-    void audio?.resume().then(() => {
-      if (pausedByVisibility) {
-        pausedByVisibility = false;
-        controller.play();
-      }
-    });
+    // Resume the clock whether or not there is audio to resume (a session
+    // begun without a gesture has none), and even if resuming audio fails.
+    void Promise.resolve(audio?.resume())
+      .catch(() => undefined)
+      .then(() => {
+        if (pausedByVisibility && !document.hidden) {
+          pausedByVisibility = false;
+          controller.play();
+        }
+      });
   }
 });
 // iOS may suspend audio on interruption; any touch brings it back.
@@ -402,5 +423,5 @@ Object.assign(window, { handshake: evaluator });
 
 // Raw handles, for debugging. Evaluators should use `handshake`; reading these in a blind session unblinds it.
 // `lab` carries the pure pieces the headless checks need, so they can run against a production build.
-const lab = { Rng, AudioEngine, replay, parseRecording, recordingOf, behaviourDigest };
+const lab = { Rng, AudioEngine, replay, parseRecording, recordingOf, behaviourDigest, assess };
 Object.assign(window, { __handshake: { controller, renderer, observatory, lab } });
