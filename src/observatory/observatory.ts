@@ -134,8 +134,13 @@ export class Observatory {
       },
       mode: () => {
         this.dirty = true;
-        // A blind session seals everything, the Ghost comparison included.
-        if (this.controller.blind && this.view === 'ghost') this.setView('session');
+        // A blind session seals everything, the Ghost comparison included. And the comparison is of a session
+        // standing still: if the session starts moving (a new one begun, an evaluator's clock), go back to it.
+        const moving = this.controller.mode === 'live' || this.controller.mode === 'replay';
+        if ((this.controller.blind || moving) && this.view === 'ghost') {
+          if (this.open) this.setView('session');
+          else this.view = 'session';
+        }
         if (this.open && this.sealed !== this.controller.blind) this.build();
       },
     });
