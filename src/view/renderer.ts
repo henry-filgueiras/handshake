@@ -97,7 +97,8 @@ export class Renderer {
     private readonly canvas: HTMLCanvasElement,
     private readonly reedCount: number,
   ) {
-    const ctx = canvas.getContext('2d', { alpha: false });
+    // Not opaque: under the Afterimage treatment this canvas is a clear overlay above the WebGL one (view/stage.ts).
+    const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('2D canvas unavailable');
     this.ctx = ctx;
     this.shake = new Float32Array(reedCount);

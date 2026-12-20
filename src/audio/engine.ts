@@ -81,6 +81,9 @@ export class AudioEngine {
   private readonly noise: AudioBuffer;
   private voices: ActiveVoice[] = [];
   private disposed = false;
+  private readonly master: GainNode;
+  private analyser: AnalyserNode | null = null;
+  private meterData: Float32Array<ArrayBuffer> | null = null;
   /**
    * Polyphony cap for real-time playing. Raised by the Ghost comparison,
    * which keeps several complete performances sounding (most of them at zero
@@ -112,6 +115,7 @@ export class AudioEngine {
     const master = ctx.createGain();
     master.gain.value = MASTER_GAIN;
     limiter.connect(master).connect(ctx.destination);
+    this.master = master;
 
     this.dry = ctx.createGain();
     this.dry.connect(limiter);
@@ -154,6 +158,50 @@ export class AudioEngine {
 
   get now(): number {
     return this.ctx.currentTime;
+  }
+
+  /**
+   * The level of what is being sent to the output right now, as RMS in
+   * roughly [0, 1] (0.25 is loud for this instrument). A tap on the master
+   * bus: it listens and changes nothing. Created on first use, and only for a
+   * live context, so offline renders are exactly what they were. Null where
+   * there is nothing to measure.
+   */
+  level(): number | null {
+    if (!(this.ctx instanceof AudioContext) || this.ctx.state !== 'running') return null;
+    if (!this.analyser) {
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 1024;
+      this.analyser.smoothingTimeConstant = 0;
+      this.master.connect(this.analyser);
+      this.meterData = new Float32Array(this.analyser.fftSize);
+    }
+    const data = this.meterData as Float32Array<ArrayBuffer>;
+    this.analyser.getFloatTimeDomainData(data);
+    let sum = 0;
+    for (let i = 0; i < data.length; i++) sum += (data[i] as number) * (data[i] as number);
+    return Math.sqrt(sum / data.length);
+  }
+
+  /** What the context reports about its own delay (present/clock.ts decides how much to believe). */
+  get latency(): { baseLatency?: number; outputLatency?: number } {
+    const c = this.ctx as AudioContext;
+    return { baseLatency: c.baseLatency, outputLatency: c.outputLatency };
+  }
+
+  /**
+   * Where the output device says it is: the audio-clock time of the sample
+   * being played, by the performance clock. Null where the browser does not
+   * provide it. Diagnostic only (the figure is noisy on some systems).
+   */
+  outputLag(): number | null {
+    const c = this.ctx as AudioContext;
+    if (typeof c.getOutputTimestamp !== 'function') return null;
+    const ts = c.getOutputTimestamp();
+    if (!ts.contextTime || !ts.performanceTime) return null;
+    const audible = ts.contextTime + (performance.now() - ts.performanceTime) / 1000;
+    const lag = c.currentTime - audible;
+    return Number.isFinite(lag) ? lag : null;
   }
 
   get voiceCount(): number {

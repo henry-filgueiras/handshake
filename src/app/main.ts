@@ -22,8 +22,10 @@ import { runComparison, verifyComparison } from '../eval/comparison';
 import { keyCap, Keylight } from '../keys/keylight';
 import { KeylightOverlay } from '../keys/overlay';
 import { Observatory } from '../observatory/observatory';
+import { latencyOf, PresentationClock } from '../present/clock';
+import type { VisualPolicy } from '../present/scene';
 import { PointerInput } from '../view/pointer';
-import { Renderer } from '../view/renderer';
+import { loadSettings, Stage } from '../view/stage';
 import { activeContexts, buildCommands, contextTitle, type CommandHost } from './commands';
 import { SessionController } from './controller';
 import { Transport } from './transport';
@@ -89,7 +91,13 @@ let audio: AudioEngine | null = null;
 const transport = new Transport(() => (audio ? audio.now : performance.now() / 1000));
 const initial = configFor(requestFromUrl());
 const controller = new SessionController(transport, initial.config);
-const renderer = new Renderer(canvas, REED_COUNT);
+const visual = loadSettings(location.search);
+/** The instrument's picture: scene + treatments (view/stage.ts). It only ever reads. */
+const stage = new Stage(canvas, $<HTMLCanvasElement>('stage-gl'), REED_COUNT, visual.settings, visual.pinned);
+/** Which tick the picture shows: the audio clock moved back by the output's delay (present/clock.ts). */
+const presentation = new PresentationClock();
+/** A blind session shows only what every counterpart produces alike, whatever the preference. */
+const visualPolicy = (): VisualPolicy => (controller.blind ? 'experimental' : stage.settings.policy);
 const humanVoices = new Map<number, VoiceHandle>();
 let hoverReed: number | null = null;
 let beganAtWall: number | null = null;
@@ -102,7 +110,7 @@ const dock = (): number => {
   return width;
 };
 
-const observatory: Observatory = new Observatory($('observatory'), controller, () => renderer.resize(dock()), {
+const observatory: Observatory = new Observatory($('observatory'), controller, () => stage.resize(dock()), {
   begin: (request: SessionRequest) => startSession(request),
   blindConditions: BLIND_CONDITIONS,
   makeSink: (tracks) => (audio ? new EngineSink(audio, tracks) : new SilentSink()),
@@ -119,6 +127,13 @@ const observatory: Observatory = new Observatory($('observatory'), controller, (
     audio?.hush();
     restoreStage();
   },
+  visual: {
+    report: () => visualReport(),
+    set: (key, value) => {
+      stage.set(key, value);
+      if (key === 'policy' && stage.scene.policy !== visualPolicy()) restoreStage();
+    },
+  },
 });
 
 // ----------------------------------------------------------------- keys ---
@@ -129,6 +144,8 @@ const commandHost: CommandHost = {
   placeMark: () => placeMark(),
   toggleKeys: () => keyOverlay.toggle(),
   keysPinned: () => keyOverlay.pinned,
+  treatment: () => stage.treatment,
+  toggleTreatment: () => void stage.toggleTreatment(),
   somethingToDismiss: () => !menu.hidden || observatory.open || keyOverlay.pinned,
   dismiss() {
     if (!menu.hidden) menu.hidden = true;
@@ -145,7 +162,7 @@ const keyOverlay = new KeylightOverlay($('keylight'), keys, () => contextTitle(c
 
 // ---------------------------------------------------------------- input ---
 
-const pointer = new PointerInput(canvas, () => renderer.layout, {
+const pointer = new PointerInput(canvas, () => stage.layout, {
   down(touch, reed, energy) {
     if (!controller.down(touch, reed, energy)) {
       // On an evaluator's manual clock a click is a note followed by a step of time.
@@ -153,8 +170,11 @@ const pointer = new PointerInput(canvas, () => renderer.layout, {
       return;
     }
     if (audio) humanVoices.set(touch, audio.humanNote(reed, energy));
+    // The contact itself is shown at once; what it causes is shown when it is heard.
+    stage.touchDown(touch, reed, alongOf(energy));
   },
   up(touch) {
+    stage.touchUp(touch);
     controller.up(touch);
     humanVoices.get(touch)?.release();
     humanVoices.delete(touch);
@@ -166,13 +186,26 @@ const pointer = new PointerInput(canvas, () => renderer.layout, {
 
 // ------------------------------------------------------------ listeners ---
 
+/**
+ * Scheduling integrity: every organism note is handed to the audio clock
+ * ahead of its time. `slack` is how far ahead; a note scheduled with none
+ * left would sound late. Counted here, shown in the Observatory.
+ */
+const scheduling = { notes: 0, late: 0, minSlackMs: Infinity, lastSlackMs: 0 };
+
 function sound(events: readonly SimEvent[]): void {
   // Fast-forwarded time (an evaluator's manual clock) is not heard.
   if (!audio || controller.fastForward) return;
   const rate = transport.speed;
   for (const e of events) {
     if (e.type === 'command') {
-      audio.organismNote(e.reed, e.energy, transport.timeOf(e.atTick), e.holdTicks / TICK_HZ / rate);
+      const when = transport.timeOf(e.atTick);
+      const slack = (when - audio.now) * 1000;
+      scheduling.notes++;
+      scheduling.lastSlackMs = slack;
+      if (slack < scheduling.minSlackMs) scheduling.minSlackMs = slack;
+      if (slack < 0) scheduling.late++;
+      audio.organismNote(e.reed, e.energy, when, e.holdTicks / TICK_HZ / rate);
     } else if (e.type === 'impulse' && e.source === 'human') {
       // Live presses were already sounded at the moment of touch; these are replayed ones.
       if (e.kind === 'onset' && !humanVoices.has(e.ref)) {
@@ -188,18 +221,22 @@ function sound(events: readonly SimEvent[]): void {
 /** Draw the instrument as the session has it now: the last minute of marks, so a moment looks as it did. */
 function restoreStage(): void {
   const sim = controller.sim;
-  renderer.reset();
-  renderer.siteOfReed = (reed) => sim.mapping.toSite(reed);
-  const from = sim.tick - 60 * TICK_HZ;
-  renderer.ingest(
-    sim.log.filter((e) => e.tick >= from && e.type === 'impulse'),
-    true,
+  stage.restore(
+    sim.log,
+    sim.tick,
+    visualPolicy(),
+    (reed) => sim.mapping.toSite(reed),
+    (site) => sim.mapping.toReed(site),
   );
+  presentation.reset();
 }
+
+/** Where along a reed a touch of this energy landed (the inverse of view/geometry.ts energyAt). */
+const alongOf = (energy: number): number => Math.min(1, Math.max(0, 1 - (energy - 0.22) / 0.7));
 
 controller.listen({
   events(events) {
-    renderer.ingest(events);
+    stage.ingest(events);
     sound(events);
   },
   reset(c) {
@@ -215,7 +252,10 @@ controller.listen({
     if (mode === 'paused') {
       audio?.hush();
       humanVoices.clear();
+      stage.releaseTouches();
     }
+    // Ending a blind session lifts the blind: the picture may now show what it withheld.
+    if (stage.scene.policy !== visualPolicy()) restoreStage();
     syncMenu();
   },
 });
@@ -368,7 +408,7 @@ window.addEventListener('keyup', (event) => {
 // A modifier released while the window was elsewhere is never reported: forget it on the way out.
 window.addEventListener('blur', releaseShift);
 
-window.addEventListener('resize', () => renderer.resize(dock()));
+window.addEventListener('resize', () => stage.resize(dock()));
 
 // Tab suspension: stop the clock and the sound; pick up where we left off.
 let pausedByVisibility = false;
@@ -411,34 +451,66 @@ let lastFrame = performance.now();
 let fps = 60;
 let frameCount = 0;
 
-function paint(nowMs: number, tick: number): void {
+/** Refs for the notes the Ghost comparison lends to the stage, so a release can find its onset. */
+const ghostRefs = new WeakMap<object, number>();
+let ghostRef = 0;
+/** Measured output level, smoothed for the eye. Null without audio. */
+let airLevel: number | null = null;
+
+function paint(nowMs: number, simTick: number, tick: number, counted: boolean): void {
   const wall = nowMs / 1000;
   const wake = beganAtWall === null ? 0 : Math.min(1, (wall - beganAtWall) / WAKE_SECONDS);
   // The Ghost comparison borrows the instrument: it shows the notes being heard, at the comparison's playhead.
   const ghost = observatory.ghost.stageFrame();
   if (ghost) {
-    if (ghost.reset) renderer.reset();
-    renderer.ingest(
-      ghost.events
-        .filter((e) => e.kind === 'on')
-        .map((e, i) => ({ type: 'impulse' as const, tick: e.tick, kind: 'onset' as const, site: e.note.site, reed: e.note.reed, energy: e.note.energy, source: e.who === 'human' ? ('human' as const) : ('organism' as const), ref: -1 - i })),
+    if (ghost.reset) stage.clear();
+    stage.ingest(
+      ghost.events.map((e) => {
+        let ref = ghostRefs.get(e.note);
+        if (ref === undefined) ghostRefs.set(e.note, (ref = --ghostRef));
+        const on = e.kind === 'on';
+        return { type: 'impulse' as const, tick: e.tick, kind: on ? ('onset' as const) : ('release' as const), site: e.note.site, reed: e.note.reed, energy: on ? e.note.energy : 0, source: e.who === 'human' ? ('human' as const) : ('organism' as const), ref };
+      }),
     );
-    tick = ghost.tick;
+    simTick = tick = ghost.tick;
   }
-  renderer.draw(controller.sim.substrate, tick, {
-    wake: wake * wake * (3 - 2 * wake),
-    wallSeconds: wall,
-    hoverReed,
-    attentionReed: observatory.open && !ghost ? observatory.attentionReed() : null,
-  });
-  evalOverlay.draw(renderer.layout, renderer.pixelRatio);
+  const sim = controller.sim;
+  stage.draw(
+    {
+      substrate: sim.substrate,
+      tick,
+      simTick,
+      wake: wake * wake * (3 - 2 * wake),
+      wallSeconds: wall,
+      hoverReed,
+      attentionReed: observatory.open && !ghost ? observatory.attentionReed() : null,
+      level: airLevel,
+      siteOfReed: (reed) => sim.mapping.toSite(reed),
+    },
+    nowMs,
+    counted,
+  );
+  evalOverlay.draw(stage.layout, stage.pixelRatio);
+}
+
+/** Seconds between the audio clock and the ear, as far as it can be known, plus the person's own correction. */
+function outputDelay(): number {
+  return latencyOf(audio ? audio.latency : null).seconds + stage.settings.calibrationMs / 1000;
+}
+
+function presentTick(nowMs: number): number {
+  const running = controller.mode === 'live' || controller.mode === 'replay';
+  return presentation.update({ running, transportTick: transport.tickNow(), simTick: controller.sim.tick, rate: transport.speed, delaySeconds: audio ? outputDelay() : 0, nowMs });
 }
 
 function frame(nowMs: number): void {
   const dt = nowMs - lastFrame;
   lastFrame = nowMs;
   if (dt > 0) fps += 0.05 * (1000 / dt - fps);
-  paint(nowMs, controller.frame());
+  const simTick = controller.frame();
+  const raw = audio ? audio.level() : null;
+  airLevel = raw === null ? null : (airLevel ?? 0) + 0.35 * (Math.min(1, raw * 3.2) - (airLevel ?? 0));
+  paint(nowMs, simTick, presentTick(nowMs), true);
   if (audio && frameCount % 12 === 0) audio.setWarmth(controller.mode === 'idle' ? 0 : controller.sim.substrate.totalWarmth());
   observatory.frame(fps, audio?.voiceCount ?? 0);
   keyOverlay.refresh();
@@ -447,6 +519,45 @@ function frame(nowMs: number): void {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+/**
+ * The audio scheduler does not wait for the picture. The simulation is also
+ * advanced from a timer, so the organism's notes reach the audio clock on
+ * time even if a frame is slow or skipped; `controller.frame()` only ever
+ * simulates the ticks that are due, so being called from two places is safe.
+ * (A hidden tab is paused outright; see the visibility handler.)
+ */
+window.setInterval(() => {
+  if (!document.hidden && (controller.mode === 'live' || controller.mode === 'replay')) controller.frame();
+}, 25);
+
+/** Everything about the picture that can be stated as fact, for the Observatory and `handshake.visual()`. */
+function visualReport(): Record<string, unknown> {
+  const latency = latencyOf(audio ? audio.latency : null);
+  const lag = audio?.outputLag() ?? null;
+  const round = (x: number, digits = 2): number => Number(x.toFixed(digits));
+  const stats = stage.stats();
+  return {
+    ...stats,
+    renderer: { ...stats.renderer, cpuMs: round(stats.renderer.cpuMs) },
+    frames: { ...stats.frames, meanMs: round(stats.frames.meanMs), p95Ms: round(stats.frames.p95Ms), maxMs: round(stats.frames.maxMs), fps: round(stats.frames.fps, 1) },
+    clock: {
+      presentationTick: round(presentation.tick),
+      simulationTick: controller.sim.tick,
+      /** How far the picture runs behind the audio clock, so that it meets the sound at the ear. */
+      behindAudioClockMs: round(presentation.lagTicks * (1000 / TICK_HZ) / Math.max(0.01, transport.speed), 1),
+      resyncs: presentation.snaps,
+      audio: audio ? (audio.ctx as AudioContext).state : 'none',
+      latency: { baseMs: latency.base === null ? null : round(latency.base * 1000, 1), outputMs: latency.output === null ? null : round(latency.output * 1000, 1), usedMs: round(latency.seconds * 1000, 1), quality: latency.quality },
+      /** The browser's own estimate from getOutputTimestamp, where it has one. Shown for comparison; not used. */
+      outputTimestampLagMs: lag === null ? null : round(lag * 1000, 1),
+      calibrationMs: stage.settings.calibrationMs,
+      rate: transport.speed,
+    },
+    scheduling: { notes: scheduling.notes, late: scheduling.late, minSlackMs: Number.isFinite(scheduling.minSlackMs) ? round(scheduling.minSlackMs, 1) : null, lastSlackMs: round(scheduling.lastSlackMs, 1) },
+    census: stage.census(presentation.tick),
+  };
+}
 
 // ------------------------------------------------------------ evaluator ---
 
@@ -458,18 +569,20 @@ requestAnimationFrame(frame);
 const evaluator = createEvalApi({
   controller,
   canvas,
-  layout: () => renderer.layout,
+  layout: () => stage.layout,
   start: (request) => startUngated(request),
   configFor: (request) => configFor(request),
   randomSeed,
   redraw() {
-    paint(performance.now(), controller.sim.tick);
+    paint(performance.now(), controller.sim.tick, presentTick(performance.now()), false);
     evalOverlay.refresh(Infinity);
   },
   setOverlay(on) {
     evalOverlay.setOn(on);
-    renderer.resize(dock());
+    stage.resize(dock());
   },
+  snapshot: (maxWidth) => stage.snapshot(maxWidth),
+  visual: () => visualReport(),
   showSpectrogram: (dataUrl, caption) => evalOverlay.showSpectrogram(dataUrl, caption),
   commands: () => keys.resolve(),
   ghostView: () => observatory.ghost.describe(),
@@ -527,4 +640,5 @@ Object.assign(window, { handshake: evaluator });
 // Raw handles, for debugging. Evaluators should use `handshake`; reading these in a blind session unblinds it.
 // `lab` carries the pure pieces the headless checks need, so they can run against a production build.
 const lab = { Rng, AudioEngine, replay, parseRecording, recordingOf, behaviourDigest, assess, ghost: { EngineSink, GhostPlayer, runComparison, verifyComparison, VARIANTS } };
-Object.assign(window, { __handshake: { controller, renderer, observatory, keys, keyOverlay, lab, voices: () => audio?.voiceCount ?? null } });
+// `renderer` is the stage: the tools read its `layout`, whichever treatment is drawing.
+Object.assign(window, { __handshake: { redraw: () => paint(performance.now(), controller.sim.tick, presentTick(performance.now()), false), controller, renderer: stage, stage, presentation, observatory, keys, keyOverlay, lab, voices: () => audio?.voiceCount ?? null } });

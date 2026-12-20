@@ -559,7 +559,7 @@ await section('keylight', async () => {
   await page.waitForTimeout(2600);
   const words = await page.evaluate(() => document.body.innerText.trim());
   let list = await commands();
-  check('while playing, the overlay stays out of sight and the page gains no words (only the faded introductory "touch" is in the document)', (await strip()).hidden && words === 'touch' && list.map((c) => c.id).join() === 'mark,observatory.toggle,keys.toggle,dismiss', JSON.stringify(words.slice(0, 40)));
+  check('while playing, the overlay stays out of sight and the page gains no words (only the faded introductory "touch" is in the document)', (await strip()).hidden && words === 'touch' && list.map((c) => c.id).join() === 'mark,observatory.toggle,view.treatment,keys.toggle,dismiss', JSON.stringify(words.slice(0, 40)));
   await key('?', 150);
   let s = await strip(); list = await commands();
   const agree = (s, list) => { const shown = list.filter((c) => !c.shadowed && c.keys.length); return s.chips.length === shown.length && s.chips.every((chip, i) => chip.id === shown[i].id && chip.off === !shown[i].available && chip.text === shown[i].label); };
@@ -580,7 +580,7 @@ await section('keylight', async () => {
   check('a command shown as unavailable does nothing when its key is pressed, and says why', !branch.available && /reviewing/.test(branch.reason) && stillPaused.mode === 'paused' && !stillPaused.branched && s.notice === branch.reason, `${branch.reason} / ${s.notice}`);
   const probe = await page.evaluate(async () => {
     const h = window.__handshake; const rows = [];
-    const snap = () => JSON.stringify({ tick: h.controller.sim.tick, mode: h.controller.mode, follow: h.observatory.following, marks: h.controller.annotations.marks.length, view: h.observatory.view, open: h.observatory.open, pinned: h.keyOverlay.pinned });
+    const snap = () => JSON.stringify({ tick: h.controller.sim.tick, mode: h.controller.mode, follow: h.observatory.following, marks: h.controller.annotations.marks.length, view: h.observatory.view, open: h.observatory.open, pinned: h.keyOverlay.pinned, treatment: h.stage.settings.treatment });
     for (const listed of window.handshake.commands()) {
       // Availability is read again just before each key: an earlier key may have changed what is possible.
       const c = window.handshake.commands().find((x) => x.id === listed.id);

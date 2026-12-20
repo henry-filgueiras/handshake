@@ -43,6 +43,8 @@ const FIXTURES = import.meta.glob('../../fixtures/*.json', { query: '?raw', impo
   string,
   () => Promise<string>
 >;
+/** Demonstration encounters (demos/): loadable by name like a fixture, but not regression fixtures. */
+const DEMOS = import.meta.glob('../../demos/*.json', { query: '?raw', import: 'default' }) as Record<string, () => Promise<string>>;
 
 /** Injected touches are numbered from here so they never collide with pointer ids. */
 const INJECTED_TOUCH_BASE = 1_000_000;
@@ -86,6 +88,10 @@ export interface EvalHost {
   randomSeed(): number;
   /** Draw one frame now (so a capture reflects the current tick). */
   redraw(): void;
+  /** The picture as shown (every layer), no wider than `maxWidth` device pixels. Only valid straight after `redraw()`. */
+  snapshot?(maxWidth: number): HTMLCanvasElement;
+  /** Facts about the picture: treatment, quality, clocks, what is represented. */
+  visual?(): Record<string, unknown>;
   setOverlay(on: boolean): void;
   showSpectrogram(dataUrl: string, caption: string): void;
   /** Keylight's answer to "what can be done from here": read-only. */
@@ -304,6 +310,8 @@ const HELP = `handshake — evaluator API (all times in seconds; reeds are 0 = l
   commands()                                what the keyboard can do right now: every present command, its keys, whether
                                             it is available and why not. Read-only; the same answer the keys and overlay use.
   ghostView()                               the Ghost comparison surface as it stands (what is heard, where, loop). Read-only.
+  visual()                                  the picture as facts: treatment, backend, quality, frame times, presentation vs audio
+                                            clock, and a census of what is drawn (sounding, committed, intended, abandoned…).
   end()                                     end the session (lifts a blind and returns what the counterpart was).
 
 Every call returns plain JSON. See docs/evaluating.md.`;
@@ -343,6 +351,8 @@ export interface EvalApi {
   counterfactual(options?: { atSeconds?: number; replace?: Replacement[] }): unknown;
   commands(): CommandView[];
   ghostView(): Record<string, unknown>;
+  /** The picture, as facts: treatment and backend, quality, frame statistics, the clocks, and what is represented. */
+  visual(): Record<string, unknown>;
   end(): unknown;
   /** Manual-clock tap from the page's own controls (reed buttons, canvas clicks). */
   tap(reed: number, energy?: number): void;
@@ -701,7 +711,7 @@ export function createEvalApi(host: EvalHost): EvalApi {
     fixtures: () => Object.keys(FIXTURES).map((path) => (path.split('/').pop() as string).replace('.json', '')),
 
     async load(name, atSeconds) {
-      const entry = Object.entries(FIXTURES).find(([path]) => path.endsWith(`/${name}.json`));
+      const entry = Object.entries({ ...FIXTURES, ...DEMOS }).find(([path]) => path.endsWith(`/${name}.json`));
       if (!entry) throw new Error(`no fixture "${name}" (have: ${api.fixtures().join(', ')})`);
       const recording = parseRecording(await entry[1]());
       host.start({ condition: recording.config.counterpart.kind, seed: recording.config.seed, mapping: recording.config.mapping });
@@ -722,6 +732,7 @@ export function createEvalApi(host: EvalHost): EvalApi {
 
     capture(options = {}) {
       host.redraw();
+      if (host.snapshot) return host.snapshot(options.maxWidth ?? 1200).toDataURL('image/png');
       const source = host.canvas;
       const scale = Math.min(1, (options.maxWidth ?? 1200) / source.width);
       const out = document.createElement('canvas');
@@ -760,6 +771,9 @@ export function createEvalApi(host: EvalHost): EvalApi {
     commands: () => host.commands?.() ?? [],
 
     ghostView: () => (sealed() ? { sealed: true } : (host.ghostView?.() ?? {})),
+
+    // Safe in a blind session: under the experimental policy the scene holds nothing a trace would have told it.
+    visual: () => host.visual?.() ?? {},
 
     end() {
       requireSession();

@@ -24,6 +24,9 @@ export interface CommandHost {
   placeMark(): void;
   toggleKeys(): void;
   keysPinned(): boolean;
+  /** The visual treatment in use, and the switch between them. */
+  treatment(): string;
+  toggleTreatment(): void;
   /** Close whatever is open in front (menu, then Observatory). Returns false if nothing was. */
   dismiss(): boolean;
   somethingToDismiss(): boolean;
@@ -256,6 +259,8 @@ export function buildCommands(host: CommandHost): Command[] {
     // ---------------------------------------------------------------- play ---
     { id: 'mark', label: 'mark this moment', keys: ['m'], context: 'play', group: 'always', run: () => host.placeMark() },
     { id: 'observatory.toggle', label: () => (obs.open ? 'close the observatory' : 'observatory'), keys: ['o', '`'], context: 'play', group: 'always', run: () => obs.toggle() },
+    // The same under every condition: a treatment is a way of drawing, and a blind session draws only what all counterparts share.
+    { id: 'view.treatment', label: () => (host.treatment() === 'afterimage' ? 'classic picture' : 'afterimage picture'), keys: ['v'], context: 'play', group: 'always', run: () => host.toggleTreatment() },
     { id: 'keys.toggle', label: () => (host.keysPinned() ? 'hide these keys' : 'keep these keys showing'), keys: ['?'], context: 'play', group: 'always', run: () => host.toggleKeys() },
     {
       id: 'dismiss',

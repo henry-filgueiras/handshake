@@ -21,6 +21,7 @@ import { buildAudit, stringifyAudit, stringifyRecording } from '../eval/audit';
 import type { SimEvent } from '../core/simulation';
 import { TICK_HZ } from '../core/time';
 import { GhostView } from '../ghost/view';
+import type { VisualSettings } from '../view/stage';
 import type { GhostSink } from '../ghost/player';
 import { clock, esc, f2, renderDecision, shapeGlyph } from './inspector';
 import { LogIndex } from './logIndex';
@@ -60,6 +61,11 @@ export interface ObservatoryHooks {
   toggleKeys(): void;
   /** Put the instrument back as the session has it (after the Ghost comparison used it). */
   restoreStage(): void;
+  /** The picture: its diagnostics, and its settings (view/stage.ts). */
+  visual: {
+    report(): Record<string, unknown>;
+    set<K extends keyof VisualSettings>(key: K, value: VisualSettings[K]): void;
+  };
 }
 
 /** What the panel is showing: the session and the organism's records, or the Ghost comparison. */

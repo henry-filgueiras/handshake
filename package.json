@@ -23,7 +23,9 @@
     "signatures": "tsx experiments/signatures.ts",
     "ghost": "tsx tools/ghost.ts",
     "ghost:experiments": "tsx experiments/ghost.ts",
-    "specimens": "tsx experiments/makeSpecimens.ts"
+    "specimens": "tsx experiments/makeSpecimens.ts",
+    "demo": "tsx experiments/makeDemo.ts",
+    "shots": "node tools/afterimage.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
