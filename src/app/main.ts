@@ -21,7 +21,7 @@ import { VARIANTS } from '../agents/interventions';
 import { runComparison, verifyComparison } from '../eval/comparison';
 import { keyCap, Keylight } from '../keys/keylight';
 import { KeylightOverlay } from '../keys/overlay';
-import { Observatory } from '../observatory/observatory';
+import { DEMOS, Observatory } from '../observatory/observatory';
 import { latencyOf, PresentationClock } from '../present/clock';
 import type { VisualPolicy } from '../present/scene';
 import { PointerInput } from '../view/pointer';
@@ -312,6 +312,25 @@ async function begin(): Promise<void> {
   menuDot.hidden = false;
   controller.begin(initial.config, { blind: initial.blind });
   beganAtWall = performance.now() / 1000;
+  void playDemonstration();
+}
+
+/**
+ * `?demo=afterimage`: after the opening touch, replay a bundled demonstration
+ * instead of starting empty. Only when asked for by the address — a visitor
+ * who arrives without it gets the instrument, not a film. Touching a reed at
+ * any moment takes over from the recording (it branches, as any replay does).
+ */
+async function playDemonstration(): Promise<void> {
+  const name = new URLSearchParams(location.search).get('demo');
+  const entry = name ? Object.entries(DEMOS).find(([path]) => path.endsWith(`/${name}.json`)) : undefined;
+  if (!entry) return;
+  try {
+    controller.load(parseRecording(await entry[1]()));
+    controller.play();
+  } catch (error) {
+    console.warn('Could not open the demonstration.', error);
+  }
 }
 
 beginButton.addEventListener('click', () => void begin(), { once: true });

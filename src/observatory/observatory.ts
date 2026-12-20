@@ -22,6 +22,7 @@ import type { SimEvent } from '../core/simulation';
 import { TICK_HZ } from '../core/time';
 import { GhostView } from '../ghost/view';
 import type { VisualSettings } from '../view/stage';
+import { renderPicture } from './picture';
 import type { GhostSink } from '../ghost/player';
 import { clock, esc, f2, renderDecision, shapeGlyph } from './inspector';
 import { LogIndex } from './logIndex';
@@ -35,7 +36,10 @@ const FIXTURES = import.meta.glob('../../fixtures/*.json', { query: '?raw', impo
 /** Recordings bundled for the Ghost comparison as examples of little or no effect (experiments/makeSpecimens.ts). */
 const SPECIMENS = import.meta.glob('../../specimens/*.json', { query: '?raw', import: 'default' }) as Record<string, () => Promise<string>>;
 
-type Tab = 'inspect' | 'motifs' | 'conventions' | 'policy' | 'frames' | 'log' | 'marks' | 'session';
+/** Demonstration encounters (experiments/makeDemo.ts): an authored participant, the ordinary organism. */
+export const DEMOS = import.meta.glob('../../demos/*.json', { query: '?raw', import: 'default' }) as Record<string, () => Promise<string>>;
+
+type Tab = 'inspect' | 'motifs' | 'conventions' | 'policy' | 'frames' | 'log' | 'marks' | 'picture' | 'session';
 const REPOSITORY = 'https://github.com/henry-filgueiras/handshake';
 const TABS: { key: Tab; label: string }[] = [
   { key: 'inspect', label: 'Inspect' },
@@ -45,6 +49,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'frames', label: 'Frames & timing' },
   { key: 'log', label: 'Log' },
   { key: 'marks', label: 'Marks' },
+  { key: 'picture', label: 'Picture' },
   { key: 'session', label: 'Session' },
 ];
 
@@ -279,7 +284,8 @@ export class Observatory {
     this.frameCount++;
     if (this.frameCount % 6 === 0) this.syncHeader();
     const moving = c.mode === 'live' || c.mode === 'replay';
-    if (this.dirty || (moving && this.frameCount % REFRESH_EVERY_FRAMES === 0)) {
+    // The Picture tab reports frames, which keep coming while time stands still.
+    if (this.dirty || ((moving || this.tab === 'picture') && this.frameCount % (this.tab === 'picture' ? 30 : REFRESH_EVERY_FRAMES) === 0)) {
       this.dirty = false;
       this.renderBody();
     }
@@ -505,7 +511,7 @@ export class Observatory {
     // Keep form state on the session tab while time advances.
     const focused = document.activeElement;
     const editing = focused instanceof HTMLInputElement || focused instanceof HTMLSelectElement;
-    if ((this.tab === 'session' || this.tab === 'marks') && body.dataset.tab === this.tab && editing && body.contains(focused) && !this.forceBody) return;
+    if ((this.tab === 'session' || this.tab === 'marks' || this.tab === 'picture') && body.dataset.tab === this.tab && editing && body.contains(focused) && !this.forceBody) return;
     this.forceBody = false;
     const scroll = body.scrollTop;
     body.dataset.tab = this.tab;
@@ -522,7 +528,9 @@ export class Observatory {
                 ? this.renderLog()
                 : this.tab === 'marks'
                   ? this.renderMarks()
-                  : this.renderSession();
+                  : this.tab === 'picture'
+                    ? renderPicture(this.hooks.visual.report())
+                    : this.renderSession();
     body.scrollTop = scroll;
   }
 
@@ -777,6 +785,11 @@ export class Observatory {
       <p class="obs-mono wrap" data-el="verify">${esc(this.verifyText)}</p>
       <h4>Provenance</h4>
       ${this.renderProvenance()}
+      <h4>Demonstration</h4>
+      <p>${Object.keys(DEMOS)
+        .map((path) => `<button data-fixture="${esc(path)}">${esc(path.split('/').pop()!.replace('.json', ''))}</button>`)
+        .join(' ')}</p>
+      <p class="obs-dim">Forty-five seconds: an authored participant plays; the organism answers, prepares a longer answer, is interrupted, and gives up what it had prepared. Only the participant is scripted (<code>experiments/makeDemo.ts</code>). Press ▶; the marks (<b>[</b> and <b>]</b>) name the moments.</p>
       <h4>Bundled recordings</h4>
       <p>${fixtures}</p>
       <p class="obs-dim">Synthetic sessions (a scripted participant, the adaptive organism). Load one, press ▶, and touch the instrument at any moment to branch.</p>
@@ -802,7 +815,13 @@ export class Observatory {
 
   private onBodyChange(e: Event): void {
     const target = e.target as HTMLElement;
-    if (target.dataset.el === 'logfilter') {
+    if (target.dataset.visual) {
+      const key = target.dataset.visual as keyof VisualSettings;
+      const raw = (target as HTMLInputElement | HTMLSelectElement).value;
+      this.hooks.visual.set(key, (key === 'calibrationMs' ? Number(raw) : raw) as never);
+      this.forceBody = true;
+      this.dirty = true;
+    } else if (target.dataset.el === 'logfilter') {
       this.logFilter = (target as HTMLSelectElement).value;
       this.dirty = true;
     } else if (target.dataset.el === 'file') {
@@ -863,8 +882,9 @@ export class Observatory {
       return;
     }
     const fixture = target.dataset.fixture;
-    if (fixture && FIXTURES[fixture]) {
-      void FIXTURES[fixture]!().then((text) => this.loadText(text));
+    const bundled = fixture ? (FIXTURES[fixture] ?? DEMOS[fixture]) : undefined;
+    if (bundled) {
+      void bundled().then((text) => this.loadText(text));
       return;
     }
     const field = <T extends HTMLElement>(name: string): T => this.els.body.querySelector(`[data-el="${name}"]`) as T;

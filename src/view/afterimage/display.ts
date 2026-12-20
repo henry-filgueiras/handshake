@@ -306,9 +306,22 @@ export class DisplayList {
       this.tally.marks++;
       const prev = note.linkedTo >= 0 ? notes[note.linkedTo - first] : undefined;
       if (prev && prev.serial === note.linkedTo) {
+        // A phrase's thread follows the shell (angle and radius interpolated), so a wide leap wraps round the instrument instead of crossing it.
         const pa = reedAngle(L, prev.reed);
         const pr = this.markRadius(prev.reed, (t - prev.onTick) / TICK_HZ);
-        this.seg(L.cx + Math.cos(pa) * pr, L.cy + Math.sin(pa) * pr, x, y, 0.5, 0, 1, colour, 0.26 * fade);
+        const steps = Math.max(1, Math.ceil(Math.abs(a - pa) / 0.16));
+        let lx = L.cx + Math.cos(pa) * pr;
+        let ly = L.cy + Math.sin(pa) * pr;
+        for (let k = 1; k <= steps; k++) {
+          const u = k / steps;
+          const ang = pa + (a - pa) * u;
+          const rad = pr + (r - pr) * u;
+          const nx = L.cx + Math.cos(ang) * rad;
+          const ny = L.cy + Math.sin(ang) * rad;
+          this.seg(lx, ly, nx, ny, 0.5, 0, steps === 1 ? 1 : 0, colour, 0.26 * fade);
+          lx = nx;
+          ly = ny;
+        }
         this.tally.links++;
       }
       this.spr(x, y, 4.5 + 6 * note.energy, 0, colour, 0.16 * fade);
@@ -324,7 +337,7 @@ export class DisplayList {
       if (plan && plan.derived === 'heard' && plan.cueNote >= first && (!prev || prev.decisionId !== note.decisionId)) {
         // Ancestry: a thread from the phrase it was made from.
         const cue = notes[plan.cueNote - first];
-        if (cue && cue.onTick <= t) {
+        if (cue && cue.onTick <= t && t - cue.onTick < HISTORY_TICKS) {
           const ca = reedAngle(L, cue.reed);
           const cr = this.markRadius(cue.reed, (t - cue.onTick) / TICK_HZ);
           // Drawn in polar form, so the thread arcs around the instrument instead of cutting across it.
