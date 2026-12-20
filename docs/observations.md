@@ -123,6 +123,45 @@ the replay with listening. This strengthens the case for the yoked control and
 for not trusting impressions of responsiveness — the brief's warning about
 agency attribution, measured.
 
+## Ghost Twin: what the first comparisons showed (0.3.0)
+
+From `npm run ghost:experiments` (six scripted participants × 16 seeds × 6
+variants, three minutes each, plus the fixtures; full account in
+`docs/ghost-twin.md`). Recorded here because several were not expected.
+
+- **Strategy-value learning is the smallest of the organism's adaptations by
+  its effect on what is played.** Holding it still always eventually changes
+  a choice against a playing participant, attributably (same random draw,
+  strategy values alone sufficient, 88 of 88), but the resulting performance
+  shares 70–77 % of its notes with the original where re-rolling the dice
+  shares 31–37 %. The commission's central variant produces the subtlest
+  twin.
+- **Most of what the encounter leaves in the organism is in its memory of
+  material**, not in its policy: the read-only motif store gives a twin as
+  unlike the original as different dice do, with a clear change of character
+  (mirroring up ~20 points of all decisions, `answer` nearly gone).
+- **Open-loop replay has a measurable cost, about as large as the effect of
+  freezing the policy.** The dice-only control earns 0.04–0.06 less mean
+  reward than the original in every turn-taking scenario although nothing
+  about the organism differs. The participant's replies were contingent on
+  the original. This quantifies the coupling problem CHECKPOINT predicted and
+  rules out any reward comparison between twins.
+- **The policy's dice outlast divergence; the motor dice do not.** The policy
+  stream draws once per decision and stays in step for as long as twins make
+  the same number of decisions (median share of later decisions on the same
+  draw: 1.00 in turn-taking). The motor stream is first to fall out of step
+  in most runs.
+- **A different note can precede any different decision.** With the frame
+  belief held, accompaniment (governed directly by the sampled frame)
+  differs before any strategy selection does. This is why `belief` is a
+  landmark of its own.
+- **Alone, most held mechanisms change nothing** (conventions 0 of 16;
+  strategy values 5 of 16; motif store 6 of 16), as they should. But not
+  never: the organism's own unanswered calls move its strategy values, and
+  that occasionally changes a later call.
+- **The refactor CHECKPOINT expected was not needed.** Interventions are
+  guards at state-write points, not a parameter object (ADR 0013).
+
 ## Open questions
 
 - Is the echo control as compelling as the organism in a blind session? This

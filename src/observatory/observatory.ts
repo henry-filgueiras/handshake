@@ -31,6 +31,9 @@ const FIXTURES = import.meta.glob('../../fixtures/*.json', { query: '?raw', impo
   () => Promise<string>
 >;
 
+/** Recordings bundled for the Ghost comparison as examples of little or no effect (experiments/makeSpecimens.ts). */
+const SPECIMENS = import.meta.glob('../../specimens/*.json', { query: '?raw', import: 'default' }) as Record<string, () => Promise<string>>;
+
 type Tab = 'inspect' | 'motifs' | 'conventions' | 'policy' | 'frames' | 'log' | 'marks' | 'session';
 const REPOSITORY = 'https://github.com/henry-filgueiras/handshake';
 const TABS: { key: Tab; label: string }[] = [
@@ -119,7 +122,7 @@ export class Observatory {
       invoke: (id) => hooks.invoke(id),
       cap: (id) => hooks.cap(id),
       download: (text, name) => this.download(text, name),
-      fixtures: FIXTURES,
+      fixtures: { ...FIXTURES, ...SPECIMENS },
       loadText: (text) => this.loadText(text),
     });
     controller.listen({

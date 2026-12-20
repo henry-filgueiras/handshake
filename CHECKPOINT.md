@@ -1,25 +1,30 @@
 # Checkpoint
 
-_Last updated 2026-12-19, after the publication and foundations pass (0.2.0).
-Earlier state is in git history and CHANGELOG.md._
+_Last updated 2026-12-19, after Ghost Twin and Keylight (0.3.0). Earlier state
+is in git history and CHANGELOG.md._
 
 ## Status
 
 - **Published:** <https://henry-filgueiras.github.io/handshake/>, deployed by
   CI from `main` after validation. Settings → Pages → Source is *GitHub
   Actions*.
-- Instrument, four counterparts, adaptive organism, observatory, evaluator
-  tooling: as at 0.1.0. **Simulation behaviour is unchanged** (behaviour 1,
-  fingerprint `3b79dfeb`, fixtures untouched).
-- New in 0.2.0: CI + Pages; simulation/build identity in recordings and a
-  compatibility assessment on import; marks; audit export; strict import
-  validation; isolation and observer tests; `npm run verify`.
-- 120 Vitest tests, 78 headless browser checks (against the production build
-  under `/handshake/`, and against the live site), audio headroom check: all
-  passing locally and in CI.
+- **Simulation behaviour is unchanged** (behaviour 1, fingerprint `3b79dfeb`,
+  fixtures untouched). Ordinary sessions are still written as recording
+  schema 2.
+- New in 0.3.0: **Ghost Twin** — interventions on the organism, independent
+  twins of a recording, divergence landmarks, the local decision
+  counterfactual, an audible and visual comparison in the Observatory (`G`),
+  comparison export; **Keylight** — one registry of keyboard commands behind
+  dispatch, an overlay (`?`) and `handshake.commands()`.
+  Read `docs/ghost-twin.md` first: it has the semantics, the results and the
+  limits.
+- 178 Vitest tests, 120 headless browser checks (against the production build
+  under `/handshake/`, and against the live site), audio check including the
+  Ghost modes: all passing locally and in CI.
 - **Still not done: any session with a human participant, and any
-  listening.** Also untested: Safari, Firefox, a physical phone. See
-  `docs/limitations.md`.
+  listening** — and so no Ghost comparison of a person's recording, which is
+  what the feature is for. Also untested: Safari, Firefox, a physical phone.
+  See `docs/limitations.md`.
 
 ## Launch
 
@@ -28,6 +33,8 @@ npm ci && npm run dev           # http://localhost:5173
 npm run validate                # what CI runs (needs `npm run browser:install` once)
 npm run verify -- file.json     # is this recording reproduced by this checkout?
 npm run experiments             # multi-seed behavioural report
+npm run ghost -- file.json      # Ghost Twin on a recording: every variant, as text (--list, --out, --verify)
+npm run ghost:experiments       # the Ghost Twin acceptance report (594 comparisons, ~5 s)
 ```
 
 ## If you change simulation behaviour
@@ -53,90 +60,83 @@ renderer, audio, observatory or tools is not, and needs none of this.
 Bump `RECORDING_VERSION`, keep reading the old versions
 (`SUPPORTED_RECORDING_VERSIONS`), extend `parseRecording`'s validation, and
 update `docs/recordings.md`. This is independent of the behaviour version.
+(Schema 3 exists only for a counterpart with interventions and is written
+only then; do not make ordinary sessions schema 3.)
+
+## If you add an intervention or a keyboard command
+
+- **Intervention:** a flag in `Interventions` with its sentence in
+  `FLAG_SEMANTICS`, one guard where the mechanism writes its state, and a
+  case in `tests/ghost.test.ts` § acceptance 4 showing it holds that state
+  and nothing else. The fingerprint test must still pass untouched: with no
+  flag set, nothing may change. If it should be offered in the interface, add
+  a `Variant` with `changes` / `retains` / `coupled` and a colour in
+  `GHOST_COLOURS`.
+- **Command:** one entry in `src/app/commands.ts`. It then appears in the
+  overlay and `handshake.commands()` and is covered by the agreement checks.
+  Do not add a `keydown` listener anywhere else. Nothing in the `play`
+  context may read the counterpart (blind sessions).
 
 ## Next things worth doing, in order
 
-1. **Play it and listen to it.** Still the first thing. Use `M` and export an
-   audit of anything interesting; that file is now enough to investigate a
-   session later without this conversation.
+1. **Play it, then open Ghost twin on your own session and listen.** This is
+   now the first thing twice over: nobody has heard the instrument, and
+   nobody has heard a twin. Press `M` at moments that felt like something;
+   the Marks tab of the Ghost view shows what each twin did around them.
+   Export the comparison of anything interesting.
 2. Run blind sessions with a few people
-   (`…/handshake/?condition=blind`); have them export their recordings.
+   (`…/handshake/?condition=blind`); have them export their recordings; run
+   `npm run ghost` on each. A person who responds differently to different
+   things should differentiate strategy values far more than the scripted
+   participants do — the modest effect measured so far may be a property of
+   the scripts.
 3. Run *self-check this browser* in Safari and Firefox and on a phone, and
    record the result in `docs/limitations.md`.
-4. The next commission (Ghost Twins) — see readiness below.
-5. Fix the known learning bug (ADR 0012) as the first deliberate behaviour
-   change: it is a small, well-understood rehearsal of the version-bump
-   procedure.
-6. Ideas parked on purpose: `docs/observations.md` § "Left unimplemented".
+4. Fix the known learning bug (ADR 0012) as the first deliberate behaviour
+   change. It is in the mechanism Ghost Twin compares, so it now matters
+   more; every twin shares it, which is why it was not fixed inside this
+   feature.
+5. Ideas parked on purpose: `docs/observations.md` § "Left unimplemented".
 
-## Readiness for counterfactual twins
+## Ghost Twin: what exists, what is owed
 
-*Running several versions of the organism against the same recorded
-participant input, with independently controlled learning mechanisms and
-comparable decision traces.*
+**Exists and is tested:** `docs/ghost-twin.md`; ADR 0013; ADR 0014.
 
-**In place and tested**
+**Technical debt and known gaps**
 
-- Simulations are independent: own frozen config, own substrate, own forked
-  RNG streams, no module-level mutable state. Six simulations stepped
-  tick-by-tick on one input stream each match their solo run; two same-seed
-  simulations interleaved unevenly are byte-identical.
-- Observation is side-effect free, including careless consumers of
-  `snapshot()`.
-- Marks and annotations are outside the simulation.
-- An input stream is already a first-class object (`Recording.inputs`), and
-  `replay`/`runProbe` already drive throwaway simulations from one.
-- Identity exists to *name* a variant: a twin's results can state exactly
-  which behaviour and parameters produced them.
-- Replay is cheap (the seven-session fingerprint battery, 15 simulated
-  minutes, takes ~50 ms), so many twins per session is affordable.
-
-**What the next commission must build — none of it exists**
-
-1. **Per-instance parameters and mechanism switches.** The organism reads
-   tuning from module constants (`params.ts`), so every organism in a process
-   is the same organism. "Independently controlled learning" needs a params
-   object (and flags such as *policy learning off*, *no habituation*)
-   threaded through `AdaptiveOrganism` and its parts, selected by
-   `CounterpartSpec`, and included in the recording's config. This is the
-   largest single piece. It must be done without changing default behaviour
-   (the fingerprint test will say so), and `sim.params` must become
-   per-config rather than per-build.
-2. **The coupling problem is conceptual, not technical.** The recorded human
-   was responding to the *original* organism. A twin that answers differently
-   is hearing a participant who is no longer answering *it* — from the first
-   divergent note, the twin's "conversation" is with a recording. Reply
-   timing, overlap and frame beliefs in the twin are then about a
-   non-contingent partner (this is exactly the yoked control, inverted).
-   Decide beforehand which comparisons survive this: divergence time and the
-   first differing decision are sound; anything downstream of long divergence
-   is not evidence about the participant.
-3. **Shared randomness.** Twins should share seeds so that they differ only
-   by the manipulated mechanism — but a mechanism that consumes random draws
-   shifts every later draw in its stream. Streams are forked per subsystem
-   (good); within a subsystem a disabled mechanism must still consume its
-   draws, or draws must be keyed by decision rather than drawn in sequence.
-4. **Comparable traces.** Decision ids are per-instance counters; phrase and
-   motif ids likewise. Aligning twins needs a key that survives divergence
-   (tick + triggering phrase) and a defined "first divergence".
-   `Counterpart.snapshot()` is `unknown`; a typed, diffable snapshot is
-   needed.
-5. **A host.** `SessionController` owns exactly one `Simulation`, and the
-   observatory, renderer and audio assume it. Twins need a small ensemble
-   runner (pure, in `src/core` or `src/eval`) and a decision about which one
-   is heard and drawn.
-6. **Memory.** Each twin keeps a full event log; N twins of a long session
-   multiply the log-growth limitation. Twins probably want the audit's trace
-   levels, not full logs.
-7. **Fix the learning bug first** (ADR 0012), or every twin comparison
-   inherits a known artefact in exactly the mechanism being compared.
-
-**Assessment.** The substrate for the experiment — determinism, isolation,
-identity, non-interfering observation, archives — is ready and guarded by
-tests. The organism is not yet *parameterisable*, and that refactor (item 1)
-plus the methodological decision in item 2 are the real work. Suggested
-order: bug fix with a behaviour bump → params injection with behaviour
-unchanged → ensemble runner and divergence alignment → presentation.
+- **Twins are recomputed synchronously on the main thread** whenever the
+  source or the selection changes (a few milliseconds per twin per simulated
+  minute on a laptop). A very long session with four twins will stall a frame or
+  several. A worker would fix it; nothing needs it yet.
+- **Each twin keeps a full event log** for the Observatory's inspector. Four
+  twins of an hour-long session multiply the log-growth limitation.
+- **The Ghost view regenerates its HTML wholesale** when something changes
+  (as the rest of the Observatory does). Open `<details>` and text selection
+  in the body are lost on a re-render.
+- **`src/ghost/view.ts` is one 1,200-line file** mixing layout, canvas drawing
+  and text. It should be split (lanes canvas / panels) before it grows.
+- **Voice count.** Every twin sounds all the time, mostly at zero level, so
+  that switching is seamless: up to five performances' worth of oscillators.
+  Measured safe for level; CPU on a phone is unmeasured. The limit is raised
+  to 96 voices while the view is open.
+- **Reverb tails survive a seek** (the voices are faded, the room rings on).
+  Deliberate, but unjudged by ear.
+- **A recording of a twin as a source.** A schema-3 recording (its
+  counterpart already intervened) can be loaded and compared; "Original"
+  then means "unswitched", not "what was met". The source badge says so, but
+  the recorded counterpart itself is not offered as a lane.
+- **Only the first divergence is attributed.** Later ones are listed as
+  passages, without cause — by design (see the randomness section), but a
+  per-decision "same draw?" marker along the lanes would be honest and cheap.
+- **Per-instance tuning does not exist.** Interventions hold mechanisms; they
+  do not re-tune them. Comparing differently *tuned* organisms still needs
+  the parameter object described in earlier checkpoints.
+- **Keylight has no persistence and no rebinding**, on purpose (ADR 0014).
+  The pinned state is forgotten on reload.
+- **Mobile layout of the Ghost view** is the Observatory's small-screen sheet
+  with the lanes inside it. It works in emulation; nobody has used it.
+- `specimens/` are not in `npm run verify:fixtures`; `tests/ghost.test.ts`
+  replays them instead.
 
 ## Context that is easy to lose
 
@@ -155,6 +155,14 @@ unchanged → ensemble runner and divergence alignment → presentation.
   `tests/eval.test.ts` guards it.
 - Observed correlation is not contingency: a replay scores 0.61 against a
   participant who waits for it. Use `probe` (intervention) for cause.
+- Ghost Twin's two answers must stay separate in code and on screen:
+  alternate histories (`eval/twins.ts`) and the local decision counterfactual
+  (`eval/counterfactual.ts`). Neither says what the participant would have
+  done.
+- Never compare a twin's reward, reply rate or "success" with the
+  original's: the dice-only control shows an open-loop artefact as large as
+  the effect of freezing the policy (`docs/ghost-twin.md`, finding 4).
+- The Ghost player holds finished note lists and no simulation. Keep it so.
 - `bookmark`/`goto` (evaluator, in-memory state) and `mark`/`gotoMark`
   (persistent annotations) are different things on purpose (ADR 0011).
 - The fixtures are schema 1 on purpose: they are the living test of the

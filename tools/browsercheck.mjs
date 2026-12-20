@@ -540,6 +540,10 @@ await section('ghost twin', async () => {
   await page.click('.ghost-source [data-fixture*="interruption"]'); await page.waitForTimeout(500);
   v = await gv();
   check('a bundled recording can be opened from there', v.ready && v.firstDivergenceSeconds > 0, `first difference at ${v.firstDivergenceSeconds}s`);
+  await page.click('.ghost-source [data-fixture*="alone"]'); await page.waitForTimeout(500);
+  await key('2', 200); // compare the Original with Frozen policy values (the dice control is still loaded as twin 3)
+  const nothing = await page.evaluate(() => ({ view: window.handshake.ghostView(), text: document.querySelector('.ghost-headline').innerText, keys: window.handshake.commands().filter((c) => c.id.startsWith('ghost.jump')).map((c) => [c.id, c.available, c.reason]) }));
+  check('a session in which the intervention changed no note says so, and the divergence keys say there is nowhere to go', nothing.view.ready && nothing.view.divergences.length === 0 && /exactly the same notes/.test(nothing.text) && nothing.keys.filter((k) => k[0] !== 'ghost.jump.first').every((k) => k[1] === false && /no stretch differs/.test(k[2])), nothing.text.split('\n')[0].slice(0, 150));
   check('no console errors (ghost twin)', errors.length === 0, errors.join(' | '));
 });
 

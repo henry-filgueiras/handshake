@@ -132,9 +132,10 @@ function examine(scenario: string, seed: number | string, source: Recording): vo
       agreement: c.match.agreement,
       exactAgreement: c.match.exactAgreement,
       agreementAfter: c.phases.after,
-      attributable: c.attribution ? c.attribution.sameDraw : null,
+      // The dice-only control differs in its dice by construction: there is nothing to attribute.
+      attributable: c.attribution && !dice?.evidence.byConstruction ? c.attribution.sameDraw : null,
       sufficientAlone: c.attribution?.sufficientAlone ?? [],
-      diceStreams: ((dice?.evidence.streams as string[] | undefined) ?? (dice ? ['(a decision only one twin made)'] : [])),
+      diceStreams: dice?.evidence.byConstruction ? ['(different dice from the start, by construction)'] : ((dice?.evidence.streams as string[] | undefined) ?? (dice ? ['(a decision only one twin made)'] : [])),
       sameDrawAfter: sameDrawAfter(result.reference, run, c),
       notes: [result.reference.notes.length, run.notes.length],
       metrics: Object.fromEntries(Object.keys(base).map((k) => [k, [base[k] as number, now[k] as number]])),

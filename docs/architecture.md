@@ -115,13 +115,41 @@ and otherwise only reads. Observable metrics read impulses only; reports copy
 trace records; `probe` replays the current recording into throwaway
 simulations. See `docs/evaluating.md`.
 
+## Ghost Twin and Keylight
+
+```
+ src/agents/interventions.ts   switches that hold one mechanism still; the named variants
+ src/eval/twins.ts             independent replays of one recording; landmarks, matching, attribution   (pure)
+ src/eval/counterfactual.ts    one recorded decision recomputed from its trace                          (pure)
+ src/eval/comparison.ts        run + export as a recipe + verify                                        (pure)
+ src/ghost/player.ts           synchronized playback of precomputed notes; holds no simulation          (pure; mock-clock tested)
+ src/ghost/engineSink.ts       the player's sound: the instrument's voices through per-twin buses
+ src/ghost/view.ts             the comparison surface, a second view of the Observatory panel
+ src/keys/keylight.ts          keyboard command registry: one availability model                        (pure)
+ src/keys/overlay.ts           draws what the registry reports
+ src/app/commands.ts           the page's commands
+```
+
+- A twin is an ordinary `Simulation` whose counterpart config carries
+  `interventions`. Twins share nothing; the comparison reads their logs.
+- The organism is not duplicated: each switch is a guard where a mechanism
+  writes state (ADR 0013). With none set, behaviour is unchanged, and the
+  fingerprint test enforces it.
+- The player is given finished note lists. Seeking, looping and switching
+  cannot reach a simulation, and "what is heard" is bus levels only.
+- While the Ghost view is open the session controller is paused and the
+  instrument is lent to the comparison (`GhostView.stageFrame()`); leaving
+  redraws it from the session's own log without touching the session.
+- Keys go through `Keylight.press`; buttons in the Ghost bar go through
+  `Keylight.invoke`. Nothing else handles `keydown`.
+
 ## Identity, compatibility and archives
 
 ```
  src/core/identity.ts     SIM_BEHAVIOUR_VERSION, parameter fingerprint, build identity
  src/core/fingerprint.ts  the reference battery → behaviour fingerprint
  src/core/manifest.ts     per behaviour version: params, fingerprint, fixture digests (test-enforced)
- src/core/recording.ts    schema 2, strict import, replay
+ src/core/recording.ts    schema 2 (3 with interventions), strict import, replay
  src/core/provenance.ts   assess(recording) → reproduced | legacy-… | sim-mismatch… | digest-mismatch
  src/core/marks.ts        bookmarks with notes
  src/eval/audit.ts        the audit export (recording + regenerated + derived)

@@ -87,7 +87,8 @@ npm run dev            # http://localhost:5173  (also prints a LAN URL for a pho
 ### The observatory
 
 Press **`O`** (or **`` ` ``**) during a session, or choose *observatory* from the
-corner dot. `Space` pauses, `Esc` closes, `M` marks the current moment.
+corner dot. `Space` pauses, `Esc` closes, `M` marks the current moment, `?`
+lists every key.
 
 - **Timeline** — the human frame (reeds) and the organism frame (sites, with
   mislocated and unheard impulses marked) side by side; decisions joined to
@@ -111,6 +112,31 @@ corner dot. `Space` pauses, `Esc` closes, `M` marks the current moment.
   load bundled recordings, start a new session with a chosen counterpart,
   seed and frame mapping. At the bottom: **which build this is** (version,
   commit, simulation identity) and a self-check for your browser.
+- **`?`** shows what the keyboard can do from wherever you are.
+
+### Ghost twin
+
+![The Ghost comparison: the participant's notes above three twins of the organism, at the moment two of them part](docs/images/ghost-twin.png)
+
+Press **`G`** in the observatory. Your performance — exactly the touches you
+made — is replayed to other versions of the organism, each with one way of
+being changed by you held still: one that never learned which kinds of reply
+worked, one that never learned what follows what, one that remembers nothing
+it heard. You see them side by side and hear them through the instrument,
+switching between them in mid-phrase (`X`), one in each ear (`S`), or only
+where they differ (`U`). `D` jumps to where they part; `Enter` shows the
+decision that parted them, with the numbers.
+
+Where a twin plays something else, the encounter had left a trace in the
+organism. Where it does not, it had not — and that happens too.
+
+It is an alternate history, not a prediction: the twins hear what you played
+to the original, and you never heard them. The quickest way to see one:
+`O`, `G`, click **turn-taking**, `Space`.
+[docs/ghost-twin.md](docs/ghost-twin.md) says exactly what each variant
+changes, what was measured across several hundred synthetic encounters (the
+effect of learned strategy values is real, attributable and small), and what
+must not be concluded.
 
 ### Keeping and sharing a session
 
@@ -161,6 +187,7 @@ npm run build && npm run snap -- --out /tmp/s1 --seed 3 --play "8 10 12" --liste
 | [docs/vision.md](docs/vision.md) | what this is for |
 | [docs/architecture.md](docs/architecture.md) | how it is put together; the invariants |
 | [docs/organism.md](docs/organism.md) | the organism's mechanisms |
+| [docs/ghost-twin.md](docs/ghost-twin.md) | Ghost Twin: the variants, what the comparison means, results, limits |
 | [docs/evaluating.md](docs/evaluating.md) | the evaluator API, overlay and protocols |
 | [docs/recordings.md](docs/recordings.md) | recording and audit formats, compatibility, recovery |
 | [docs/experiments.md](docs/experiments.md) · [observations.md](docs/observations.md) · [limitations.md](docs/limitations.md) | what was tested, what was seen, what is not known |
@@ -172,17 +199,21 @@ npm run build && npm run snap -- --out /tmp/s1 --seed 3 --play "8 10 12" --liste
 ```
 src/core/         deterministic simulation: clock, rng, substrate, mapping, simulation,
                   recordings, identity, fingerprint + manifest, provenance, marks
-src/agents/       the counterpart contract and its four implementations
+src/agents/       the counterpart contract and its four implementations; interventions (Ghost Twin variants)
 src/agents/adaptive/   the organism: perception, shape, memory, frames, policy, strategies, params
 src/audio/        tuning and the Web Audio engine
 src/view/         geometry, canvas renderer, pointer gestures
 src/app/          composition root, session controller, transport
 src/observatory/  log index, timeline, inspector, panels
-src/eval/         evaluator API (window.handshake), overlay, observable metrics, audit export, audio probe, scripted participants
-experiments/      scenario harness, multi-seed report, signatures, fixture generator
+src/ghost/        the Ghost comparison: synchronized player, audio sink, view
+src/keys/         Keylight: keyboard command registry and overlay
+src/eval/         evaluator API (window.handshake), overlay, observable metrics, audit export, audio probe, scripted participants,
+                  twins, local counterfactual, comparison export
+experiments/      scenario harness, multi-seed report, signatures, fixture generator, Ghost Twin experiments, specimens
 tests/            unit + behavioural tests
 tools/            headless browser checks, recording verifier, snap, audio level check, screenshot helpers
 fixtures/         bundled recordings (regression fixtures, demos, yoke source)
+specimens/        bundled recordings in which an intervention changes little or nothing
 docs/             vision, architecture, organism, evaluating, recordings, experiments, observations, limitations, decisions
 .github/workflows/ci.yml   validate everything; deploy main to GitHub Pages
 ```

@@ -23,6 +23,13 @@
   headless checks as the local build, run against the live URL).
 - **Visual judgement is from still screenshots**, not motion.
 
+- **Ghost Twin has been compared only on synthetic sessions.** No recording
+  of a person has been put through it. Its sound was verified by measurement
+  (levels, balance, click-free switching and seeking), not by listening:
+  whether two twins are audibly different to a person, whether left | right
+  is comfortable and whether "differences only" is intelligible are unknown.
+  Its full list of confounds is in `docs/ghost-twin.md` § Limits.
+
 ## Interpretations to avoid
 
 - *"The organism wants / likes / is hurt by…"* It has values for response
@@ -36,6 +43,18 @@
   the participant and is not a score of the session.
 - The behavioural tests passing does **not** demonstrate emotional
   engagement, perceived agency, or musical quality.
+- *"This is what it would have played if it hadn't learned from me."* A twin
+  is the organism given your recorded touches with one mechanism held still.
+  You were answering the original; after the twin's first different note it
+  is answering someone who is not answering it. And "held still" means held
+  at a hand-set starting value, not absent.
+- *"The twin did worse."* Every twin earns less of the organism's internal
+  reward than the original — including the control that changes only the
+  dice — because the recorded replies were timed for another performance.
+  Twins are not scored, and should not be.
+- *"They agree 70 %, so learning accounts for 30 % of the behaviour."* The
+  same organism with different dice agrees about 35 %. Agreement after
+  divergence describes two diverged histories; it apportions nothing.
 
 ## Known weaknesses
 

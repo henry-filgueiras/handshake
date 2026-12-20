@@ -7,6 +7,55 @@ Three numbers move independently (ADR 0009):
   produce different behaviour; decides whether old recordings still replay
 - **recording schema** — bumped only when the file layout changes
 
+## 0.3.0 — 2026-12-19
+
+Simulation behaviour **1** (unchanged; fingerprint `3b79dfeb`, fixtures
+untouched) · recording schema **2** for ordinary sessions, **3** only for a
+counterpart with interventions (reads 1, 2 and 3) · comparison export
+`handshake-comparison` **1** (new)
+
+**Ghost Twin** — replay one recorded performance to differently built
+counterparts, and listen. `docs/ghost-twin.md`, ADR 0013.
+
+**Added**
+- Interventions: switches that hold one adaptive mechanism of the organism at
+  its starting state (strategy values, use counts, call value, conventions,
+  motif store, frame belief, timing), and a dice-only control. Named variants:
+  Original, Frozen policy values, No convention learning, Innate repertoire
+  only, Fixed frame belief, Perpetual stranger, Same organism new dice.
+- Independent twins of a recording (`src/eval/twins.ts`): landmarks for the
+  first occurrence of each kind of difference, note matching, attribution of
+  the first different choice, and the position of every random stream at
+  every decision.
+- Local decision counterfactual (`src/eval/counterfactual.ts`): one recorded
+  decision recomputed with the same candidates, frame and draw.
+- The Ghost comparison in the Observatory (`G`): aligned lanes, synchronized
+  playback, one-at-a-time / left | right / differences-only listening, mute
+  the participant, loop, jump between divergences and marks, decision
+  evidence side by side, export of the comparison as a recipe.
+- Keylight (`?`, ADR 0014): one registry of keyboard commands shared by
+  dispatch, an on-screen overlay and `handshake.commands()`.
+- Evaluator API: `variants`, `ghost`, `counterfactual`, `commands`,
+  `ghostView`.
+- `npm run ghost -- recording.json [--variants …] [--out …] [--verify …]`,
+  `npm run ghost:experiments`, `npm run specimens`; `specimens/` (two bundled
+  examples of an intervention changing nothing).
+- Session view keys: `←` `→` `,` `.` `⇧←` `[` `]` `B` `F` `−` `=`.
+
+**Changed**
+- Decision traces record what every available option proposed (`detail`,
+  `sites`) and the random-stream positions (`rng`). Traces are not part of
+  the behavioural digest; no recording's meaning changes.
+- `Rng` counts its draws. `AudioEngine` gains buses and a settable voice
+  limit; the ordinary session's sound path is unchanged.
+- A button clicked with a pointer no longer keeps keyboard focus (Space after
+  the opening touch used to press the faded button again).
+- `handshake.identity().recordingSchema` adds `writesWithInterventions`.
+
+**Unchanged on purpose**
+- The known learning bug (ADR 0012) is still present, in the Original and in
+  every twin alike.
+
 ## 0.2.0 — 2026-12-19
 
 Simulation behaviour **1** (unchanged) · recording schema **2** (reads 1 and 2)

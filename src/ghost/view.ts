@@ -22,7 +22,7 @@ import type { Recording } from '../core/recording';
 import { TICK_HZ, type Tick } from '../core/time';
 import { CAVEATS, exportComparison, isMeaningful, runComparison, stringifyComparison, type GhostResult } from '../eval/comparison';
 import { localCounterfactual, REPLACEMENT_TEXT, REPLACEMENTS, selectFrom, type Replacement } from '../eval/counterfactual';
-import { canCompare, LANDMARK_TEXT, MATCH_TOLERANCE_TICKS, type Comparison, type DecisionAt, type Landmark, type Note, type TwinRun } from '../eval/twins';
+import { canCompare, sourceIsOrdinary, LANDMARK_TEXT, MATCH_TOLERANCE_TICKS, type Comparison, type DecisionAt, type Landmark, type Note, type TwinRun } from '../eval/twins';
 import { stringifyRecording } from '../eval/audit';
 import { clock, esc, f2, renderDecision } from '../observatory/inspector';
 import { LogIndex } from '../observatory/logIndex';
@@ -692,9 +692,15 @@ export class GhostView {
       return;
     }
     const check = this.result.set.sourceCheck;
+    // A recording of a twin: its own counterpart already had mechanisms held, so "Original" is not what was recorded.
+    const intervened = !sourceIsOrdinary(s);
     const what = this.host.controller.source ? (s.meta.label ? `recording “${esc(s.meta.label)}”` : 'recording') : 'this session so far';
     this.els.source.innerHTML = `<p><b>${what}</b> <span class="obs-mono obs-dim">· ${mmss(s.endTick)} · ${this.result.set.human.length} notes played · seed ${s.config.seed} · ${esc(s.digest)}</span> ${
-      check.reproduced ? '<span class="obs-badge caveat" title="Replaying the source with the unchanged organism gives exactly its recorded behaviour, so the Original twin is the encounter that happened.">original reproduces</span>' : `<span class="obs-badge caveat warn" title="This build replays the source to ${esc(check.replayed)}, not the recorded ${esc(check.recorded)}. Every twin here, Original included, is this build's replay and not the encounter that was recorded.">does not reproduce: exploratory</span>`
+      check.reproduced
+        ? intervened
+          ? '<span class="obs-badge caveat warn" title="This recording was made with a counterpart that already had mechanisms held still. It replays as recorded, but the twin called Original here is the unswitched organism, which is NOT the counterpart the participant met.">recorded with interventions: Original is not what was met</span>'
+          : '<span class="obs-badge caveat" title="Replaying the source with the unchanged organism gives exactly its recorded behaviour, so the Original twin is the encounter that happened.">original reproduces</span>'
+        : `<span class="obs-badge caveat warn" title="This build replays the source to ${esc(check.replayed)}, not the recorded ${esc(check.recorded)}. Every twin here, Original included, is this build's replay and not the encounter that was recorded.">does not reproduce: exploratory</span>`
     } ${chooser}</p>`;
   }
 
@@ -746,7 +752,7 @@ export class GhostView {
       const base = this.result!.pairs[redrawIndex - 1]!;
       text += ` <span class="obs-dim">For scale: the same organism with different dice shares ${pct(base.match.agreement)} of its notes with ${esc(ref.variant.label)}.</span>`;
     }
-    this.els.headline.innerHTML = `<p>${text}</p><p class="ghost-caveat">An alternate history, not a prediction: each twin was played the same recorded touches. Whoever played them was answering ${ref.variant.id === 'original' ? 'the Original' : 'another organism'}, and never heard the others.</p>`;
+    this.els.headline.innerHTML = `<p>${text}</p><p class="ghost-caveat">An alternate history, not a prediction: each twin was played the same recorded touches. Whoever played them was answering ${this.source && !sourceIsOrdinary(this.source) ? 'the recorded counterpart (which had mechanisms held still)' : ref.variant.id === 'original' ? 'the Original' : 'the Original (not among these twins)'}, and never heard the ${ref.variant.id === 'original' && this.source && sourceIsOrdinary(this.source) ? 'others' : 'twins shown'}.</p>`;
   }
 
   private renderBody(): void {
@@ -906,7 +912,7 @@ export class GhostView {
         return `<tr><td>@${esc(m.id)}</td><td>${clock(m.tick)}</td><td class="wrap">${esc(m.note ?? '')}</td><td>${an.length}</td><td>${bn.length}</td><td>${verdict}</td><td><button data-seek="${m.tick}">go</button> <button data-loop-mark="${m.tick}">loop</button></td></tr>`;
       })
       .join('');
-    return `<p class="obs-dim">Within ${W / TICK_HZ} s either side of each mark: how many notes each twin played, and how many have a partner in the other.</p><table class="obs-table"><thead><tr><th>mark</th><th>at</th><th>note</th><th>${esc(ref.variant.label)}</th><th>${esc(alt.variant.label)}</th><th></th><th></th></tr></thead><tbody>${rows}</tbody></table><p class="obs-dim">A mark says only that the participant noticed something then. They were hearing ${ref.variant.id === 'original' ? 'the Original' : 'the recorded organism'}; what the other twin does there was never heard by them.</p>`;
+    return `<p class="obs-dim">Within ${W / TICK_HZ} s either side of each mark: how many notes each twin played, and how many have a partner in the other.</p><table class="obs-table"><thead><tr><th>mark</th><th>at</th><th>note</th><th>${esc(ref.variant.label)}</th><th>${esc(alt.variant.label)}</th><th></th><th></th></tr></thead><tbody>${rows}</tbody></table><p class="obs-dim">A mark says only that the participant noticed something then. They were hearing the recorded organism${ref.variant.id === 'original' && this.source && sourceIsOrdinary(this.source) ? ' (the Original)' : ''}; what any other twin does there was never heard by them.</p>`;
   }
 
   private renderVariants(): string {

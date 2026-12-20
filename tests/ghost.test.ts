@@ -480,3 +480,29 @@ describe('comparison recipe', () => {
     expect(() => runComparison(source, [V('original'), V('original')])).toThrow(/twice/);
   });
 });
+
+describe('specimens: bundled examples of little or no effect', () => {
+  const read = (name: string): Recording => parseRecording(readFileSync(new URL(`../specimens/${name}.json`, import.meta.url), 'utf8'));
+
+  it('alone: with nobody playing, holding strategy values, conventions or the motif store changes no note', () => {
+    const r = runComparison(read('alone'), [variantById('original')!, variantById('frozen-policy')!, variantById('no-conventions')!, variantById('innate-repertoire')!, variantById('redraw')!]);
+    expect(r.set.sourceCheck.reproduced).toBe(true);
+    expect(r.set.human.length).toBe(0);
+    for (const c of r.pairs.slice(0, 3)) {
+      expect(isMeaningful(c)).toBe(false);
+      expect(c.match.agreement).toBe(1);
+    }
+    expect(r.pairs[1]!.identical).toBe(true);
+    expect(r.sensitivity.changed).toBe(0);
+    // The comparison is not simply unable to see differences: other dice give another performance.
+    expect(isMeaningful(r.pairs[3]!)).toBe(true);
+  });
+
+  it('wanderer: convention learning changed no note in three minutes, while other variants clearly did', () => {
+    const r = runComparison(read('wanderer'), [variantById('original')!, variantById('no-conventions')!, variantById('frozen-policy')!]);
+    expect(r.set.sourceCheck.reproduced).toBe(true);
+    expect(r.pairs[0]!.match.agreement).toBe(1);
+    expect(isMeaningful(r.pairs[0]!)).toBe(false);
+    expect(isMeaningful(r.pairs[1]!)).toBe(true);
+  });
+});

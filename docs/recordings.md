@@ -37,7 +37,7 @@ confuse, so they are kept apart (ADR 0009):
 
 | Question | Field | Changes when |
 |---|---|---|
-| Can this file be parsed? | `version` (1 or 2) | the JSON layout changes |
+| Can this file be parsed? | `version` (1, 2 or 3) | the JSON layout changes |
 | Would replaying it mean the same thing? | `sim.behaviour`, `sim.params` | the simulation's behaviour or tuning changes |
 | Which release made it? | `build.app` | any release, including purely cosmetic ones |
 | Exactly which code? | `build.commit` (+ `dirty`) | every commit |
@@ -48,6 +48,36 @@ marks or metadata.
 
 Schema 1 files (everything exported before 0.2.0, and the bundled fixtures)
 have no `sim`, `build` or `annotations`. They still load.
+
+**Schema 3** is schema 2 plus one optional field, used only for a Ghost Twin
+counterpart: `"counterpart": { "kind": "adaptive", "interventions": {
+"freezePolicyValues": true } }`. A file is written as schema 3 only when that
+field is present; every ordinary session is still written as schema 2 and
+opens in 0.2.0 builds. A schema-2 file that carries `interventions`, an
+unknown switch, or a switch with a value other than `true` is refused rather
+than replayed as the wrong organism. The switches are defined in
+`src/agents/interventions.ts` and `docs/ghost-twin.md`.
+
+## The comparison export
+
+*Export comparison* in the Ghost view, `handshake.ghost()`, and
+`npm run ghost -- recording.json --out comparison.json` write a
+`handshake-comparison` file (version 1). It is a **recipe plus findings**, not
+a copy of the session:
+
+| Section | Holds | Status |
+|---|---|---|
+| `source` | the recording's digest, a digest of its inputs, seed, length, who recorded it, whether it reproduces here, its marks; the recording itself only if exported *with recording* | identity |
+| `exportedBy` | simulation identity, build identity, engine | identity |
+| `recipe` | the reference twin; every twin's switches with what they change, keep and entail; the matching rule; definitions | instructions |
+| `observations` | each twin's behavioural digest and behaviour summary | observed |
+| `derived` | per pair: landmarks, attribution, matching counts, passages; local sensitivity; what each twin did around each mark | derived from the observations |
+| `caveats` | what the comparison cannot show | — |
+
+`npm run ghost -- recording.json --verify comparison.json` follows the recipe
+again with the checkout's simulation and reports, check by check, whether the
+source is the one named and every digest, landmark and count comes out the
+same. A typical file is about 25 kB.
 
 ## Compatibility: what importing tells you
 

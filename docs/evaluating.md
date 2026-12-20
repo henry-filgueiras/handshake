@@ -93,6 +93,11 @@ Times are seconds. `null` in a phrase is a rest.
 | `ensemble({seeds, condition, participant, seconds})` | A scripted participant across seeds, in the page, statistics only. Participants: `{kind:'turn-taker', phrases:[[…],…]}`, `{kind:'wanderer'}`, `{kind:'nobody'}`. |
 | `fixtures()` · `load(name, atSeconds)` | Bundled recordings. After `load`, `advance` follows the recording and `play`/`perturb` branch from it. |
 | `overlay(on)` · `capture({maxWidth})` | Toggle the overlay; PNG data URL of the canvas. |
+| `variants()` | The Ghost Twin counterpart variants and exactly what each holds still, keeps and entails. |
+| `ghost({variants, embed})` | Ghost Twin on the session so far: replays its inputs to each variant (default `['original', 'frozen-policy']`; ids or explicit switch objects) and returns the comparison recipe — twins, behavioural digests, landmarks, attribution, note matching, caveats. `embed: true` includes the recording. Sealed while blind. See `docs/ghost-twin.md`. |
+| `counterfactual({atSeconds, replace})` | Local decision counterfactual: the decision at or last before `atSeconds` (default: now) recomputed with the same candidates, frame and draw and `replace` swapped in (`'values-at-priors'` (default), `'uses-at-zero'`, `'habit-at-zero'`, `'without-answer'`). Sealed while blind. |
+| `commands()` | What the keyboard can do right now: every present command with its keys, label, availability and reason. Read-only, and the same answer the keys and the overlay use (ADR 0014). Identical under every condition of a blind session. |
+| `ghostView()` | The Ghost comparison surface as it stands: variants, what is being heard, mode, position, loop, mix. Read-only; `{sealed: true}` while blind. |
 | `end()` | Ends the session, lifts a blind, says what the counterpart was. |
 
 ### A Report

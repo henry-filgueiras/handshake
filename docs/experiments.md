@@ -110,3 +110,42 @@ run to run, and reads within 1 dB of these.)
 | H | Diagnostic and evaluator views do not change outcomes | observer test (byte-identical log including traces); browser check with every observatory tab opened |
 | I | The deployed version supports the performance surface and the evaluator entry point | the whole browser suite against `https://henry-filgueiras.github.io/handshake/` |
 | J | Existing fixtures keep their meaning | not regenerated; digests pinned in the manifest; behaviour fingerprint equal on macOS, Linux and in the browser |
+
+## Acceptance experiments for 0.3.0 — Ghost Twin and Keylight (2026-12-19)
+
+Results, tables and their reading: `docs/ghost-twin.md` § What was found.
+`npm run ghost:experiments` regenerates them (594 comparisons in about five
+seconds; `-- --seeds 48` for more).
+
+| | Claim | Evidence |
+|---|---|---|
+| 1 | Two unchanged originals agree completely | `tests/ghost.test.ts` § acceptance 1: identical digests and logs including traces, no landmark of any kind |
+| 2 | The original twin reproduces a compatible reference recording | every bundled fixture and both specimens replay to their recorded digest; all 96 experiment sessions; `sourceCheck` is reported in the interface and the export, and a source that does not reproduce is labelled exploratory |
+| 3 | Interleaving introduces no cross-contamination | twins stepped in lockstep equal each twin run alone, digests and full traces (§ acceptance 3) |
+| 4 | Frozen policy values stay at baseline while other mechanisms function | § acceptance 4: every value equals its prior at every outcome and at the end, while use counts, conventions, motifs and frames all move; the same test per switch, including that each switch holds only its own state |
+| 5 | An intervention that changes a decision can be inspected | local counterfactual self-check on every decision; first local flip = the twin's first different selection; browser check: `Enter` opens the decision with both twins' options and the counterfactual |
+| 6 | A representative encounter with meaningful divergence | frozen policy against a turn-taker: 16/16 seeds, first choice attributable 16/16; fixture `turn-taking` at 0:41.79 (the specimen) |
+| 7 | A representative encounter with little or no effect | nobody playing: conventions 0/16, strategy values 5/16; `specimens/alone.json`, `specimens/wanderer.json`; browser check that the interface says so and that the divergence keys report nowhere to go |
+| 8 | Seeking, looping and switching leave no stale audio and no corrupted state | `tests/player.test.ts`: 400 random operations against a mock sink, then playback identical to a fresh player; browser: 160 rapid keys, then 0 voices 2.5 s after pausing, twin digests and session unchanged; `check:audio`: switching between identical twins differs from never switching by −115 dB, a seek fades |
+| 9 | Keyboard affordances agree with dispatch | `tests/keylight.test.ts` over every context combination; browser: overlay markup equals `handshake.commands()`, and every listed key changes state exactly when listed as available |
+| 10 | Production build and evaluator remain functional | `npm run validate`: 178 unit tests, 120 browser checks against `dist/` under `/handshake/`, audio check; repeated against the live site |
+
+**Meaningful divergence** is counted when at least one note has no partner on
+the same reed within 150 ms. Frequencies per scenario and variant, including
+every null, are in the table in `docs/ghost-twin.md`.
+
+`npm run check:audio` additions (Ghost comparison, densest part of
+`interruption-and-repair`, four twins sounding):
+
+| Passage | Peak | RMS |
+|---|---|---|
+| one of four twins heard | −8.3 dBFS | −21.0 |
+| left \| right | −6.8 | −19.4 |
+| differences only | −6.8 | −20.8 |
+| participant muted | −11.0 | −24.8 |
+| twenty switches between different twins | −8.3 | −21.1 |
+
+No clipped samples. Largest sample-to-sample step at any of twenty switches
+0.031, against 0.037 in the same passage without switching. **This establishes
+that switching adds no discontinuity and that levels are safe. It does not
+establish that the comparison is audible, comfortable or musical.**
