@@ -29,7 +29,7 @@ organism.
 | 4 | Wanderer ignoring it, 3 min | 276–310 human notes; 87–148 organism notes; `together` dominant in 8/8 (0.56–0.96); it gave way mid-phrase 8–21 times per run |
 | 5 | Turn-taking → 6 interrupting turns → turn-taking | `together` belief rose from ≤ 0.09 to 0.20–0.96 during interruptions (dominant in 6/8); `alternate` recovered to ≥ 0.81 in 8/8 afterwards |
 | 6 | 10 turns, then the participant leaves | 6–12 self-started phrases in the following ~4 min, first minute busiest in aggregate; 4–6 of them recalled or reprised earlier material; `absent` ≥ 0.92 |
-| 7 | Motif A ×10, then motif B | B is `novel` once, `familiar` once, then `saturated`; conventions for A persist in memory |
+| 7 | Motif A ×10, then motif B | B is `novel` once, `familiar` once, then `saturated` |
 | 8 | Identical participant, three counterparts, 2 min | passive: 0 notes; echo: exactly the participant's notes back (99/99); adaptive: 93–110 notes, different every seed |
 | 9 | A very loud six-note burst amid soft playing | 1–3 following soft notes fell below the raised threshold and were never perceived |
 | 10 | 30 min of drifting motifs | organism notes: first 5 min 250–260, last 5 min 239–243; no growth, no collapse; ~0.3 µs per tick in Node |

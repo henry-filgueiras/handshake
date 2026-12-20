@@ -239,16 +239,22 @@ export class Renderer {
     ctx.beginPath();
     ctx.arc(L.cx, L.cy, L.innerRadius - 7, a0 - 0.05, a1 + 0.05);
     ctx.stroke();
+    // The shell line: a smooth curve just beyond the reed tips.
     ctx.strokeStyle = rgba(BONE, 0.055 * (0.5 + 0.5 * wake));
     ctx.beginPath();
-    for (let i = 0; i < this.reedCount; i++) {
+    const tipBeyond = (i: number): { x: number; y: number } => {
       const a = reedAngle(L, i);
       const r = reedOuterRadius(L, i) + 11;
-      const x = L.cx + Math.cos(a) * r;
-      const y = L.cy + Math.sin(a) * r;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      return { x: L.cx + Math.cos(a) * r, y: L.cy + Math.sin(a) * r };
+    };
+    let previous = tipBeyond(0);
+    ctx.moveTo(previous.x, previous.y);
+    for (let i = 1; i < this.reedCount; i++) {
+      const p = tipBeyond(i);
+      ctx.quadraticCurveTo(previous.x, previous.y, (previous.x + p.x) / 2, (previous.y + p.y) / 2);
+      previous = p;
     }
+    ctx.lineTo(previous.x, previous.y);
     ctx.stroke();
   }
 
