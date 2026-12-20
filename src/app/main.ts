@@ -8,7 +8,7 @@ import type { CounterpartSpec } from '../agents/factory';
 import type { CounterpartKind } from '../agents/types';
 import { AudioEngine, type VoiceHandle } from '../audio/engine';
 import { MAPPING_NAMES, type MappingName } from '../core/mapping';
-import { parseRecording, replay } from '../core/recording';
+import { behaviourDigest, parseRecording, recordingOf, replay } from '../core/recording';
 import { Rng } from '../core/rng';
 import { commandsOf, type SimConfig, type SimEvent } from '../core/simulation';
 import { TICK_HZ } from '../core/time';
@@ -401,4 +401,6 @@ Object.assign(window, { handshake: evaluator });
 }
 
 // Raw handles, for debugging. Evaluators should use `handshake`; reading these in a blind session unblinds it.
-Object.assign(window, { __handshake: { controller, renderer, observatory } });
+// `lab` carries the pure pieces the headless checks need, so they can run against a production build.
+const lab = { Rng, AudioEngine, replay, parseRecording, recordingOf, behaviourDigest };
+Object.assign(window, { __handshake: { controller, renderer, observatory, lab } });

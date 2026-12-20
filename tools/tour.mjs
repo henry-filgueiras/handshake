@@ -1,11 +1,11 @@
 // Headless tour of the observatory: plays a few turns, then exercises
 // inspection, tabs, pause/seek/replay/branch, export digest verification.
-import { chromium } from 'playwright-core';
+import { launchBrowser } from './lib/browser.mjs';
 import { mkdirSync } from 'node:fs';
 const outDir = process.argv[2] ?? 'shots';
 const url = process.argv[3] ?? 'http://localhost:5173/?seed=7';
 mkdirSync(outDir, { recursive: true });
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
+const browser = await launchBrowser();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 const errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });

@@ -2,13 +2,22 @@
 // AudioEngine in an OfflineAudioContext and reports peak / RMS / crest.
 // This verifies gain staging (no clipping). It says nothing about whether the
 // result is musically pleasing — that needs ears.
-import { chromium } from 'playwright-core';
-const url = process.argv[2] ?? 'http://localhost:5173/';
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+//
+//   node tools/audiocheck.mjs                 the production build in dist/, served under /handshake/
+//   node tools/audiocheck.mjs --url <url>     a running dev server
+//
+// Fails (exit 1) if any passage clips, is silent, or exceeds full scale.
+import { launchBrowser } from './lib/browser.mjs';
+import { target } from './lib/serve.mjs';
+const argv = process.argv.slice(2);
+const at = argv.indexOf('--url');
+const site = await target(at >= 0 ? argv[at + 1] : argv[0]);
+const browser = await launchBrowser();
 const page = await browser.newPage();
-await page.goto(url);
+await page.goto(site.url);
+await page.waitForFunction(() => window.__handshake?.lab?.AudioEngine);
 const result = await page.evaluate(async () => {
-  const { AudioEngine } = await import('/src/audio/engine.ts');
+  const { AudioEngine } = window.__handshake.lab;
   const measure = async (label, seconds, script) => {
     const ctx = new OfflineAudioContext(2, 48000 * seconds, 48000);
     const engine = new AudioEngine(21, ctx);
@@ -43,3 +52,10 @@ const result = await page.evaluate(async () => {
 });
 for (const r of result) console.log(`${r.label.padEnd(72)} peak ${String(r.peak).padStart(5)} (${r.peakDb} dBFS)  rms ${r.rmsDb} dBFS  clipped ${r.clippedSamples}`);
 await browser.close();
+await site.close();
+const bad = result.filter((r) => r.clippedSamples > 0 || !(r.peak > 0.001) || !(r.peak < 1));
+if (bad.length) {
+  console.error(`\nFAIL  ${bad.map((r) => r.label).join('; ')}`);
+  process.exit(1);
+}
+console.log(`\n${result.length}/${result.length} passages within headroom, none clipped`);

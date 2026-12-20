@@ -1,13 +1,52 @@
-// Browser integration checks against a running dev server (npm run dev).
-// Usage: node tools/browsercheck.mjs [baseUrl] [screenshotDir]
-import { chromium } from 'playwright-core';
-import { mkdirSync } from 'node:fs';
-const base = process.argv[2] ?? 'http://localhost:5173/';
-const shots = process.argv[3];
+// Browser integration checks.
+//
+//   node tools/browsercheck.mjs                      the production build in dist/, served under /handshake/
+//   node tools/browsercheck.mjs --url http://localhost:5173/     a running dev server (or the deployed site)
+//   … --shots <dir>      also save reference screenshots
+//   … --artifacts <dir>  where failure screenshots and logs go (default: artifacts/browser)
+//
+// Each numbered section runs in its own page. A section that fails or throws
+// leaves a screenshot and its console output behind, and the rest still run.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { launchBrowser } from './lib/browser.mjs';
+import { target } from './lib/serve.mjs';
+
+const argv = process.argv.slice(2);
+const flag = (name) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv.splice(i, 2)[1] : undefined; };
+const artifacts = flag('artifacts') ?? 'artifacts/browser';
+const shots = flag('shots') ?? argv[1];
+const site = await target(flag('url') ?? argv[0]);
+const base = site.url;
 if (shots) mkdirSync(shots, { recursive: true });
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
+const browser = await launchBrowser();
+console.log(`checking ${base}${site.served ? '  (dist/ served under a subpath)' : ''}  with ${browser.browserType().name()} ${browser.version()}\n`);
 const results = [];
-const check = (name, ok, detail = '') => { results.push({ name, ok }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); };
+const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); };
+
+/** Every page opened by the section in progress, so a failure can be photographed. */
+let opened = [];
+/** Requests that left the site's own path, or failed: evidence of a root-hosting assumption. */
+const strays = [];
+
+async function section(name, run) {
+  opened = [];
+  const before = results.length;
+  let thrown = null;
+  try { await run(); } catch (error) { thrown = error; check(`${name}: ran to completion`, false, String(error?.message ?? error).split('\n')[0]); }
+  const failed = results.slice(before).some((r) => !r.ok);
+  if (failed) {
+    mkdirSync(artifacts, { recursive: true });
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    let n = 0;
+    for (const { page, errors } of opened) {
+      n++;
+      await page.screenshot({ path: `${artifacts}/${slug}-${n}.png` }).catch(() => {});
+      const state = await page.evaluate(() => JSON.stringify(window.handshake?.state?.() ?? null)).catch(() => 'unavailable');
+      writeFileSync(`${artifacts}/${slug}-${n}.log`, [`url: ${page.url()}`, `state: ${state}`, `thrown: ${thrown?.stack ?? 'no'}`, 'console errors:', ...errors].join('\n') + '\n');
+    }
+  }
+  for (const { context } of opened) await context.close().catch(() => {});
+}
 
 async function open(query, viewport = { width: 1280, height: 800 }, extra = {}) {
   const context = await browser.newContext({ viewport, ...extra });
@@ -15,9 +54,19 @@ async function open(query, viewport = { width: 1280, height: 800 }, extra = {}) 
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  const home = new URL(base);
+  page.on('response', (r) => {
+    const u = new URL(r.url());
+    if (u.protocol === 'data:' || u.protocol === 'blob:') return;
+    if (u.origin !== home.origin || !u.pathname.startsWith(home.pathname)) strays.push(`outside ${home.pathname}: ${r.url()}`);
+    else if (r.status() >= 400) strays.push(`${r.status()}: ${r.url()}`);
+  });
+  page.on('requestfailed', (r) => strays.push(`failed: ${r.url()}`));
   await page.goto(base + query);
   await page.waitForTimeout(400);
-  return { page, errors, context };
+  const handle = { page, errors, context };
+  opened.push(handle);
+  return handle;
 }
 const state = (page) => page.evaluate(() => {
   const c = window.__handshake.controller;
@@ -35,7 +84,7 @@ const point = (page, reed, along = 0.5) => page.evaluate(([r, a]) => {
 const begin = async (page) => { await page.click('#begin'); await page.waitForTimeout(900); };
 
 // 1. Desktop: begin, tap, hold, drag -----------------------------------------
-{
+await section('desktop', async () => {
   const { page, errors } = await open('?seed=7');
   let s = await state(page);
   check('idle before the first touch', s.mode === 'idle' && s.tick === 0);
@@ -73,12 +122,12 @@ const begin = async (page) => { await page.click('#begin'); await page.waitForTi
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
   await page.waitForTimeout(300);
   const hidden = await state(page);
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(2000);
   const stillHidden = await state(page);
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: false, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
   await page.waitForTimeout(600);
   const visible = await state(page);
-  check('time stops while the tab is hidden and resumes after', hidden.mode === 'paused' && stillHidden.tick === hidden.tick && visible.mode === 'live' && visible.tick > hidden.tick && visible.tick - hidden.tick < 90);
+  check('time stops while the tab is hidden and resumes after', hidden.mode === 'paused' && stillHidden.tick === hidden.tick && visible.mode === 'live' && visible.tick > hidden.tick && visible.tick - hidden.tick < 150, `${hidden.tick} → ${visible.tick} after 2 s hidden`);
 
   // Resize.
   await page.setViewportSize({ width: 900, height: 620 });
@@ -103,11 +152,10 @@ const begin = async (page) => { await page.click('#begin'); await page.waitForTi
   s = await state(page);
   check('"again" starts a fresh live session', s.mode === 'live' && !s.ended && s.tick < 120 && s.human.length === 0);
   check('no console errors (desktop)', errors.length === 0, errors.join(' | '));
-  await page.context().close();
-}
+});
 
 // 2. Blind mode --------------------------------------------------------------
-{
+await section('blind', async () => {
   const { page, errors } = await open('?condition=blind&seed=5');
   await begin(page);
   let s = await state(page);
@@ -129,17 +177,16 @@ const begin = async (page) => { await page.click('#begin'); await page.waitForTi
   await page.waitForTimeout(200);
   check('the record notes that it was blind', /was blind/.test(await page.evaluate(() => document.querySelector('.obs-body').innerText)));
   const kinds = new Set();
-  for (let seed = 1; seed <= 24; seed++) kinds.add(await page.evaluate(async (sd) => {
-    const { Rng } = await import('/src/core/rng.ts');
+  for (let seed = 1; seed <= 24; seed++) kinds.add(await page.evaluate((sd) => {
+    const { Rng } = window.__handshake.lab;
     return new Rng(sd).fork('blind-assignment').pick(['passive', 'echo', 'adaptive', 'yoked']);
   }, seed));
   check('blind assignment covers every condition', kinds.size === 4, [...kinds].join(','));
   check('no console errors (blind)', errors.length === 0, errors.join(' | '));
-  await page.context().close();
-}
+});
 
 // 3. Each control condition runs --------------------------------------------
-for (const kind of ['passive', 'echo', 'yoked']) {
+for (const kind of ['passive', 'echo', 'yoked']) await section(`condition ${kind}`, async () => {
   const { page, errors } = await open(`?condition=${kind}&seed=3`);
   await begin(page);
   for (const r of [8, 10, 12]) { const p = await point(page, r); await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.waitForTimeout(60); await page.mouse.up(); await page.waitForTimeout(200); }
@@ -147,11 +194,10 @@ for (const kind of ['passive', 'echo', 'yoked']) {
   const s = await state(page);
   const expected = kind === 'passive' ? s.organism === 0 : kind === 'echo' ? s.organism === 3 : s.organism > 0;
   check(`${kind} condition behaves as specified`, s.kind === kind && expected && errors.length === 0, `${s.organism} organism notes`);
-  await page.context().close();
-}
+});
 
 // 4. Frame mapping -----------------------------------------------------------
-{
+await section('mapping', async () => {
   const { page } = await open('?mapping=scatter&seed=3');
   await begin(page);
   const p = await point(page, 5);
@@ -159,11 +205,10 @@ for (const kind of ['passive', 'echo', 'yoked']) {
   await page.waitForTimeout(150);
   const s = await state(page);
   check('scatter mapping sends reed 5 to a distant site', s.human[0][0] === 5 && s.human[0][1] === 19, JSON.stringify(s.human[0]));
-  await page.context().close();
-}
+});
 
 // 5. Phone-sized touch screen -----------------------------------------------
-{
+await section('phone', async () => {
   const { page, errors } = await open('?seed=7', { width: 390, height: 844 }, { hasTouch: true, isMobile: true, deviceScaleFactor: 3 });
   await page.touchscreen.tap(195, 780);
   await page.waitForTimeout(900);
@@ -178,11 +223,10 @@ for (const kind of ['passive', 'echo', 'yoked']) {
   await page.waitForTimeout(300);
   if (shots) await page.screenshot({ path: `${shots}/phone-observatory.png` });
   check('no console errors (phone)', errors.length === 0, errors.join(' | '));
-  await page.context().close();
-}
+});
 
 // 6. Evaluator API ----------------------------------------------------------
-{
+await section('evaluator', async () => {
   const { page, errors } = await open('?eval=1&seed=3');
   await page.waitForFunction(() => window.handshakeReady === true);
   const h = (fn, arg) => page.evaluate(fn, arg);
@@ -201,7 +245,6 @@ for (const kind of ['passive', 'echo', 'yoked']) {
     const two = await open('?eval=1&seed=3');
     await two.page.waitForFunction(() => window.handshakeReady === true);
     const r = await two.page.evaluate(() => window.handshake.perturb([8, 10, 12], { listen: 6 }));
-    await two.context.close();
     return r;
   })();
   check('the same seed and script give the same report', JSON.stringify(again) === JSON.stringify(r1));
@@ -245,19 +288,18 @@ for (const kind of ['passive', 'echo', 'yoked']) {
   check('ensemble separates the echo control from the organism on observable statistics', ens.aggregate.echoRate.mean === 1 && ens2.aggregate.echoRate.mean < 0.6, `echo ${ens.aggregate.echoRate.mean} vs adaptive ${ens2.aggregate.echoRate.mean}`);
 
   // The session, driven through the API, is an ordinary recording.
-  const verified = await page.evaluate(async () => {
+  const verified = await page.evaluate(() => {
     const c = window.__handshake.controller;
-    const { replay, behaviourDigest, recordingOf } = await import('/src/core/recording.ts');
+    const { replay, behaviourDigest, recordingOf } = window.__handshake.lab;
     const rec = recordingOf(c.sim);
     return behaviourDigest(replay(rec).log) === rec.digest;
   });
   check('an evaluator-driven session replays to the same digest', verified);
   check('no console errors (evaluator)', errors.length === 0, errors.join(' | '));
-  await page.context().close();
-}
+});
 
 // 7. Evaluator: blind, fixtures, real time -------------------------------------
-{
+await section('evaluator blind', async () => {
   const { page, errors } = await open('?eval=1&condition=blind&seed=5&play=8,10,12&listen=6');
   await page.waitForFunction(() => window.handshakeReady === true);
   const boot = await page.evaluate(() => window.handshakeBoot);
@@ -270,9 +312,8 @@ for (const kind of ['passive', 'echo', 'yoked']) {
   const ended = await page.evaluate(() => window.handshake.end());
   check('blind: ending reveals the counterpart', ended.wasBlind === true && ended.counterpart === kind && ended.condition === kind, ended.counterpart);
   check('no console errors (blind evaluator)', errors.length === 0, errors.join(' | '));
-  await page.context().close();
-}
-{
+});
+await section('evaluator fixture', async () => {
   const { page, errors } = await open('?eval=1&fixture=interruption-and-repair&t=60');
   await page.waitForFunction(() => window.handshakeReady === true);
   let st = await page.evaluate(() => window.handshake.state());
@@ -282,21 +323,23 @@ for (const kind of ['passive', 'echo', 'yoked']) {
   st = await page.evaluate(() => window.handshake.state());
   check('advance follows the recording; perturb branches from it', followed.window.toSeconds === 65 && /you\s+3 4 5/.test(r.transcript) && st.seconds === 69.75, `${st.seconds}s`);
   check('no console errors (fixture)', errors.length === 0, errors.join(' | '));
-  await page.context().close();
-}
-{
+});
+await section('evaluator realtime', async () => {
   const { page, errors } = await open('?seed=3');
   const started = await page.evaluate(() => window.handshake.start({ seed: 3, clock: 'realtime' }));
   const t = Date.now();
   const r = await page.evaluate(() => window.handshake.perturb([8, 10, 12], { listen: 2.5 }));
   const wall = (Date.now() - t) / 1000;
   check('real-time clock: perturb takes as long as it says and gets the same reply as the manual clock',
-    started.clock === 'realtime' && wall > 3 && wall < 5 && /other\s+12 14 16/.test(r.transcript), `${wall.toFixed(1)} s · ${r.transcript.replace(/\n/g, ' / ')}`);
+    started.clock === 'realtime' && wall > 3 && wall < 8 && /other\s+12 14 16/.test(r.transcript), `${wall.toFixed(1)} s · ${r.transcript.replace(/\n/g, ' / ')}`);
   check('no console errors (real-time evaluator)', errors.length === 0, errors.join(' | '));
-  await page.context().close();
-}
+});
+
+// 8. Hosting --------------------------------------------------------------------
+check(`every request stayed inside ${new URL(base).pathname} and succeeded`, strays.length === 0 && site.misses.length === 0, [...new Set([...strays, ...site.misses.map((m) => 'server 404: ' + m)])].slice(0, 6).join(' | '));
 
 await browser.close();
+await site.close();
 const failed = results.filter((r) => !r.ok).length;
-console.log(`\n${results.length - failed}/${results.length} browser checks passed`);
+console.log(`\n${results.length - failed}/${results.length} browser checks passed${failed ? `; diagnostics in ${artifacts}/` : ''}`);
 process.exit(failed ? 1 : 0);

@@ -1,6 +1,6 @@
 // Headless inspection helper: load the app, optionally run a scripted
 // interaction, save screenshots. Usage: node tools/shot.mjs <outDir> [url]
-import { chromium } from 'playwright-core';
+import { launchBrowser } from './lib/browser.mjs';
 import { mkdirSync } from 'node:fs';
 
 const outDir = process.argv[2] ?? 'shots';
@@ -10,7 +10,7 @@ const width = Number(process.env.W ?? 1440);
 const height = Number(process.env.H ?? 900);
 mkdirSync(outDir, { recursive: true });
 
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
+const browser = await launchBrowser();
 const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 2 });
 const errors = [];
 page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(`${m.type()}: ${m.text()}`); });
