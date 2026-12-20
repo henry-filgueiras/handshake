@@ -13,9 +13,11 @@ import { target } from './lib/serve.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv.splice(i, 2)[1] : undefined; };
-const artifacts = flag('artifacts') ?? 'artifacts/browser';
-const shots = flag('shots') ?? argv[1];
-const site = await target(flag('url') ?? argv[0]);
+// Take every flag before reading positionals, so a flag's value is never mistaken for one.
+const flags = { artifacts: flag('artifacts'), shots: flag('shots'), url: flag('url') };
+const artifacts = flags.artifacts ?? 'artifacts/browser';
+const shots = flags.shots ?? argv[1];
+const site = await target(flags.url ?? argv[0]);
 const base = site.url;
 if (shots) mkdirSync(shots, { recursive: true });
 const browser = await launchBrowser();
