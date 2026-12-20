@@ -45,6 +45,15 @@ and nobody has listened to it.
    mid-length on a 390 px-wide screen. The layout now sizes by width in
    portrait: 36 px.
 
+4. **A phrase that was never played can be scored as answered.** *Observed
+   (2026-12-19, during the engineering review):* outcome records with
+   `latencyTicks: -Infinity` and no matching expectation — 5 of 972 outcomes
+   over 24 sessions with interrupting or wandering participants.
+   *Cause (read in the code, consistent with the traces):* a stale reference
+   to the awaited reply survives the abandonment of an unstarted plan.
+   *Not changed:* the fix alters behaviour and belongs with a behaviour
+   version bump. ADR 0012.
+
 ## Behaviours that emerged
 
 **A mutual mistiming cascade from one low-probability act.** *Observed*

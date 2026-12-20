@@ -70,10 +70,15 @@ frame mappings; determinism; replay; branching; fixture digests.
 
 ## Browser and audio checks
 
-`npm run test:browser` — 28 checks in headless Chrome: tap / hold / glide
-gestures, centre not playable, the organism answers, tab suspension, resize,
-end → review → again, blind mode sealing and reveal, each control condition,
-scatter mapping, phone-sized touch play.
+`npm run test:browser` — 78 checks in headless Chromium against the
+production build served under `/handshake/` (28 at 0.1.0, against a dev
+server): tap / hold / glide gestures, centre not playable, the organism
+answers, tab suspension, resize, end → review → again, blind mode sealing and
+reveal, each control condition, scatter mapping, phone-sized touch play, the
+evaluator API; and since 0.2.0 build identity, browser self-check,
+observatory-open-versus-closed equivalence, marks, export → import round
+trips, altered and incompatible recordings, and that no request leaves the
+site's path.
 
 `npm run check:audio` renders through the real engine offline:
 
@@ -88,4 +93,20 @@ scatter mapping, phone-sized touch play.
 | drone alone at full warmth | −16.9 | −26.1 |
 
 No clipped samples in any case. **This establishes headroom, not musical
-quality.**
+quality.** (Figures from 0.1.0; since 0.2.0 the check asserts, is repeatable
+run to run, and reads within 1 dB of these.)
+
+## Acceptance experiments for 0.2.0 (2026-12-19)
+
+| | Claim | Evidence |
+|---|---|---|
+| A | A clean checkout installs, validates, builds and serves | CI on a fresh Linux runner: `npm ci` → type check → tests → build → browser checks, no other setup |
+| B | The production build works at `/handshake/` | browser checks run against `dist/` mounted there; a request outside the path fails the run; repeated against the live URL |
+| C | An existing recording can be inspected with an honest statement of provenance | the schema-1 fixtures load as `legacy-reproduced`: "reproduced, provenance unknown" |
+| D | A new recording exports, imports and verifies | browser check: export in one page, import in a fresh one → `reproduced`, same digest |
+| E | An annotation survives the round trip without changing the digest | unit and browser tests: marks added, edited, removed; identical log, inputs, digest; ids and notes intact after import |
+| F | Altered or incompatible metadata is identified | edited input → `digest-mismatch` + exploratory badge; other behaviour version → `sim-mismatch`; schema 99 → refused; 16 malformed files refused by name |
+| G | Independent simulations with identical inputs and seeds agree, also interleaved | `tests/session.test.ts` § isolation |
+| H | Diagnostic and evaluator views do not change outcomes | observer test (byte-identical log including traces); browser check with every observatory tab opened |
+| I | The deployed version supports the performance surface and the evaluator entry point | the whole browser suite against `https://henry-filgueiras.github.io/handshake/` |
+| J | Existing fixtures keep their meaning | not regenerated; digests pinned in the manifest; behaviour fingerprint equal on macOS, Linux and in the browser |

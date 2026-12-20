@@ -41,7 +41,12 @@ handshake.bookmark('a'); /* …try something… */ handshake.goto('a')
 await handshake.hear({ last: 10 })                          // what did that sound like
 ```
 
-**3. The shell.** With `npm run dev` running and Chrome installed:
+**On the deployed site.** All of this works at
+`https://henry-filgueiras.github.io/handshake/?eval=1` exactly as it does
+locally; nothing evaluative is visible without `?eval=1` or a key press.
+`handshake.identity()` says which build you are talking to.
+
+**3. The shell.** After `npm run build` (and once, `npm run browser:install`):
 
 ```sh
 npm run snap -- --out /tmp/s1 --seed 3 --play "8 10 12" --listen 6 --hear 8
@@ -73,7 +78,14 @@ Times are seconds. `null` in a phrase is a rest.
 | `perturb(reeds, {listen, interval, energy, hold})` | Play, let `listen` seconds pass (default 6), return a **Report** for that window. |
 | `play(reeds, opts)` · `advance(seconds)` | The halves of `perturb`. `advance` also returns a Report. |
 | `probe({name: reeds, …}, opts)` | Runs each phrase, and silence, on a clone of this moment. Returns each future and the **causal sensitivity** of the other party. |
-| `bookmark(name)` · `goto(name)` | Save a moment; return to it and continue differently. |
+| `bookmark(name)` · `goto(name)` | Save a moment's whole state (in memory); return to it and continue differently. |
+| `mark(note, atSeconds)` · `marks()` | Flag a moment (default: now) as `@m1`, `@m2`, …; list them. Persistent: marks travel in exports. |
+| `annotate(id, note)` · `unmark(id)` | Write or replace a mark's note; remove a mark. Never affects the simulation or the digest. |
+| `gotoMark(id)` | Seek to a mark inside the record (paused). `advance` then follows the record; `play`/`perturb` branch. |
+| `exportRecording({audit, traces, text})` | The session as a recording (causes, identity, marks); with `audit: true`, the audit export. `text: true` returns the file text. Sealed while blind. |
+| `importRecording(json)` | Open a recording or audit export (text or object). Returns the state and a compatibility `assessment`. |
+| `verify()` | Replay the current record and report whether it reproduces. |
+| `identity()` · `selfCheck()` | Build, simulation and schema identity; whether this browser reproduces the reference behaviour. |
 | `stats({last})` | Observable statistics (below), with each call-and-response pair. |
 | `internals({last})` | The organism's own tallies; `'sealed'` while blind. |
 | `transcript({last})` | Who played what, one phrase per line. |
@@ -105,6 +117,24 @@ Times are seconds. `null` in a phrase is a rest.
 About 1.2 kB. `internal` is copied from trace records the organism emitted at
 the time; nothing is reconstructed. For the full account of any decision open
 the observatory (`O`).
+
+## Preserving an encounter for someone else
+
+```js
+handshake.mark('It answered before I had finished.')      // → { ref: '@m1', atSeconds: … }
+/* … */
+const file = handshake.exportRecording({ audit: true, text: true })   // hand this to the auditor
+```
+
+An audit export is one JSON file carrying the recording, a verification
+verdict, every impulse and command, the organism's decision traces, summary
+statistics, and each mark with the transcript around it — with every section
+labelled authoritative, regenerated or derived. Its first lines are a reading
+guide. The auditor can read it as text, or `importRecording(file)` on any
+build and `gotoMark('m1')`. `state()` then carries `compatibility` and
+`exploratory`: if `exploratory` is true the replay is **not** the recorded
+behaviour and nothing observed in it is evidence about the original session.
+Full reference: [recordings.md](recordings.md).
 
 ## What a screenshot shows with the overlay on
 
@@ -221,6 +251,7 @@ what a person could perceive.
 - **`window.__handshake` unblinds.** It exposes the raw controller for
   debugging. In a blind protocol, use only `window.handshake`.
 - **The organism does not know you are an evaluator**, and nothing in it
-  changes when the overlay is on. Evaluator input goes through the same queue
+  changes when the overlay or the observatory is on (tested: the same script
+  with every diagnostic view open gives identical reports). Evaluator input goes through the same queue
   as a pointer's and is recorded in the same recordings (export from the
   observatory's Session tab; `verify replay` still passes).

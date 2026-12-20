@@ -39,6 +39,18 @@ Three layers, with one-way dependencies:
   Replaying regenerates every organism decision and trace. The digest lets a
   replay prove it reproduced the original. Branching is replaying to a tick
   and then feeding different inputs.
+- **Parsing is not compatibility.** A recording names its file schema, the
+  simulation that made it (`sim`: behaviour version + parameter fingerprint)
+  and the build (`build`: release + commit). Only the simulation identity and
+  the digest bear on whether a replay means what the recording meant
+  (`src/core/identity.ts`, `provenance.ts`; ADR 0009).
+- **Simulations are isolated.** Each owns a frozen copy of its config, its
+  own substrate, counterpart and forked random streams; tuning tables are
+  frozen; nothing in `src/core` or `src/agents` is module-level mutable
+  state. Any number can run in one process, interleaved, without affecting
+  one another (tested).
+- **Annotations are not inputs.** Marks are held by the controller and the
+  recording, never by the simulation, and are outside the digest.
 - **The counterpart sees only the substrate.** `Observation` carries impulses
   as `{site, energy, kind}` with no source, plus the activation and warmth
   fields. Telling its own impulses from the other's is its problem
@@ -103,6 +115,32 @@ and otherwise only reads. Observable metrics read impulses only; reports copy
 trace records; `probe` replays the current recording into throwaway
 simulations. See `docs/evaluating.md`.
 
+## Identity, compatibility and archives
+
+```
+ src/core/identity.ts     SIM_BEHAVIOUR_VERSION, parameter fingerprint, build identity
+ src/core/fingerprint.ts  the reference battery → behaviour fingerprint
+ src/core/manifest.ts     per behaviour version: params, fingerprint, fixture digests (test-enforced)
+ src/core/recording.ts    schema 2, strict import, replay
+ src/core/provenance.ts   assess(recording) → reproduced | legacy-… | sim-mismatch… | digest-mismatch
+ src/core/marks.ts        bookmarks with notes
+ src/eval/audit.ts        the audit export (recording + regenerated + derived)
+ tools/verify.ts          the same from the shell
+```
+
+`SessionController` holds `annotations` and, for a recording opened from
+outside, `provenance` (computed once on load by a full replay). The
+observatory and evaluator API display both; neither is visible to the
+simulation. Formats and the recovery procedure: `docs/recordings.md`.
+
+## Build and deployment
+
+`npm run validate` = type check → tests → fixture verification → production
+build → browser checks against `dist/` served under `/handshake/` → audio
+check. CI runs the same and deploys `main` to GitHub Pages from the tested
+build (ADR 0008). The build has a relative base and carries its version and
+commit (`__HANDSHAKE_BUILD__`).
+
 ## Adding another counterpart
 
 Implement `Counterpart` (`src/agents/types.ts`): `step(observation)` returning
@@ -115,6 +153,6 @@ on recording its outputs (the yoked counterpart is the template for that).
 ## Dependencies
 
 Runtime: none. Development: TypeScript, Vite, Vitest, tsx, playwright-core
-(drives a locally installed Chrome for browser checks). No framework: the UI
+(drives its own Chromium for browser checks; `npm run browser:install`). No framework: the UI
 is one canvas and one diagnostic panel, and a framework would have been the
 largest thing in the project.
