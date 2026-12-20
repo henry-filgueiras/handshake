@@ -653,6 +653,8 @@ check(`every request stayed inside ${new URL(base).pathname} and succeeded`, str
 
 // The picture: treatments, what it may know, seeking, fallback, blind ---------
 await section('afterimage', async () => {
+  // Each page here animates; under software WebGL (CI) several at once starve one another. Close each when done.
+  const done = (...handles) => Promise.all(handles.map((h) => h.context.close().catch(() => {})));
   const at = (page, seconds) => page.evaluate((sec) => { const h = window.__handshake; h.controller.seek(Math.round(sec * 100)); h.redraw(); return window.handshake.visual(); }, seconds);
   // What a visitor gets by default depends on the machine: Afterimage where WebGL2 has a GPU behind it; the
   // classic picture, with the reason stated, where WebGL would be drawn in software (a CI runner).
@@ -661,6 +663,7 @@ await section('afterimage', async () => {
   let v = await plain.page.evaluate(() => window.handshake.visual());
   const software = v.treatment === 'classic';
   check('by default: Afterimage where there is a GPU; otherwise the classic picture, saying why', software ? /software/i.test(v.fallback ?? '') && plain.errors.length === 0 : v.treatment === 'afterimage' && v.fallback === null, software ? v.fallback : v.renderer.backend);
+  await done(plain);
   // From here Afterimage is asked for by name, so that it is exercised on either kind of machine.
   const A = software ? '&renderer=afterimage&quality=low' : '';
   const { page, errors } = await open('?seed=5' + A);
@@ -725,6 +728,7 @@ await section('afterimage', async () => {
   });
   check('a lost WebGL context is survived: the session goes on and the picture returns', lost === null || (lost.treatment === 'afterimage' && lost.losses === 1 && lost.fallback === null && lost.segments > 0), JSON.stringify(lost));
   check('no console errors (afterimage)', errors.length === 0 && p2.errors.length === 0, [...errors, ...p2.errors].join(' | '));
+  await done({ context: page.context() }, p2);
 
   // Settings from the address; the classic picture; reduced motion.
   const classic = await open('?seed=5&renderer=classic');
@@ -736,6 +740,7 @@ await section('afterimage', async () => {
   v = await reduced.page.evaluate(() => window.handshake.visual());
   check('the system’s reduced-motion setting is honoured, and ?quality=low is used', v.treatment === 'afterimage' && v.reducedMotion === true && v.qualityInUse === 'low', `${v.qualityInUse}, reduced ${v.reducedMotion}`);
   check('no console errors (classic, reduced)', classic.errors.length === 0 && reduced.errors.length === 0, [...classic.errors, ...reduced.errors].join(' | '));
+  await done(classic, reduced);
 
   // No WebGL2: the instrument must still be there.
   const none = await open('?seed=5', undefined, { init: () => { const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === 'webgl2' ? null : real.call(this, kind, ...rest); }; } });
@@ -745,6 +750,7 @@ await section('afterimage', async () => {
   v = await none.page.evaluate(() => window.handshake.visual());
   const played = await state(none.page);
   check('without WebGL2 the classic picture takes over, says why, and the instrument plays', v.treatment === 'classic' && typeof v.fallback === 'string' && v.fallback.length > 10 && played.human.length === 1 && none.errors.length === 0, `${v.fallback} ${none.errors.join(' | ')}`);
+  await done(none);
 
   // The demonstration link.
   const demo = await open('?demo=afterimage');
@@ -752,11 +758,12 @@ await section('afterimage', async () => {
   await begin(demo.page); await demo.page.waitForTimeout(600);
   const playing = await demo.page.evaluate(() => { const c = window.__handshake.controller; return { mode: c.mode, tick: c.sim.tick, marks: window.handshake.marks().length }; });
   check('?demo=afterimage waits for the opening touch, then replays the demonstration', idle === 0 && playing.mode === 'replay' && playing.tick > 20 && playing.marks >= 6, JSON.stringify(playing));
+  await done(demo);
 
   // Blind sessions: the experimental policy, whatever the settings say.
   const rows = [];
   for (const seed of [1, 2, 3, 4, 5, 6]) {
-    const b = await open(`?condition=blind&seed=${seed}&visual=theatrical&renderer=afterimage&quality=low`);
+    const b = await open(`?condition=blind&seed=${seed}&visual=theatrical&renderer=afterimage&quality=low`, { width: 640, height: 480 });
     await begin(b.page);
     await b.page.evaluate(() => window.__handshake.stage.set('policy', 'theatrical'));
     const peaks = { intended: 0, abandoned: 0, alternatives: 0, expectations: 0, recalled: 0, lineage: 0, debris: 0 };
@@ -774,6 +781,7 @@ await section('afterimage', async () => {
     const kind = await b.page.evaluate(() => window.__handshake.controller.sim.config.counterpart.kind);
     const panel = await b.page.evaluate(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'o' })); return document.getElementById('observatory').innerText; });
     rows.push({ kind, policy, withheld: Object.values(peaks).every((x) => x === 0), sealed: !/Radius is time|intended|given up/.test(panel) });
+    await done(b);
   }
   const kinds = [...new Set(rows.map((r) => r.kind))];
   check('in blind sessions the picture reads actions only — no intention, alternative, expectation, recall or abandonment is ever drawn — whatever the counterpart and whatever the settings', rows.every((r) => r.policy === 'experimental' && r.withheld && r.sealed) && kinds.includes('adaptive') && kinds.length >= 3, `${rows.length} sessions: ${rows.map((r) => r.kind).join(', ')}`);
