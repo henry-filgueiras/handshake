@@ -78,3 +78,46 @@ needs one of these can add it; the registry is a hundred lines of logic.
 - `tests/keylight.test.ts` checks, for every context combination, that each
   listed binding does exactly what its listing says; the browser check does
   the same against real key events and real state.
+
+## Revision, 0.4.0 — keys, characters and Shift
+
+**Problem found in use.** Holding Shift lit `Shift+←` but not `?` or `+`.
+Letters and named keys are bound with Shift stated (`Shift+ArrowLeft`);
+punctuation is bound as the character produced (`?`, `+`), so that the binding
+works on any layout that can produce it. The overlay recognised a continuation
+of Shift by the `Shift+` prefix, so characters that happen to need Shift were
+never advertised.
+
+**Decision.** Keep both kinds of binding and say what each means
+(`bindingKind`: *named*, *letter*, *character*). Add `KeyLayout`, which
+answers one question — does this character take Shift on this keyboard? — and
+states its evidence:
+
+- `observed`: the character has been seen arriving with, or without, Shift;
+- `layout`: the browser reported the unshifted layer
+  (`navigator.keyboard.getLayoutMap()`, Chromium only) and the character is
+  not on it;
+- `assumed`: neither; a US layout is assumed.
+
+`CommandView.withShift` carries the answer. Dispatch, the overlay and
+`handshake.commands()` read that one field, so they cannot disagree. Within a
+lit chip only the caps Shift leads to are lit (for `= +`, the `+`), and the
+tooltip states the basis.
+
+**Also corrected at the event boundary** (`main.ts`): IME composition and
+dead keys are not commands; AltGr / Option is accepted when it is how the
+layout produces a bound character (`[` on a German keyboard) and refused
+otherwise; a Shift whose key-up was never delivered is resynchronised from the
+next event's `shiftKey`.
+
+**The approximation, stated.** The web platform does not expose the shifted
+layer of a layout. Until a character has been pressed once, or on a browser
+without the layout map, the overlay shows what a US keyboard would need and
+labels it `assumed`. On a layout where `?` is unshifted, Shift will light `?`
+until `?` is first pressed; pressing it always works, because dispatch never
+depended on the answer. `layout` evidence treats "not on the unshifted layer"
+as "needs Shift", which is wrong for characters reached only through AltGr.
+The numeric keypad is ignored as evidence.
+
+**Not done.** No rebinding, chords or per-layout tables: this is a correction
+to one model, not a shortcut framework.

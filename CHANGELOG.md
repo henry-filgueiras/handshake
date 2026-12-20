@@ -7,6 +7,67 @@ Three numbers move independently (ADR 0009):
   produce different behaviour; decides whether old recordings still replay
 - **recording schema** — bumped only when the file layout changes
 
+## 0.4.0 — 2026-12-19
+
+Simulation behaviour **1** (unchanged; fingerprint `3b79dfeb`, fixtures
+untouched) · recording schema unchanged
+
+**Afterimage** — a GPU picture of the instrument in which radius is time:
+the future inside the ring, the present on the reeds, the past beyond them.
+`docs/afterimage.md`, ADR 0015.
+
+**Added**
+- A presentation layer (`src/present/`): `Scene`, a projection of the event
+  log in which every fact carries the tick it became true, built under a
+  *theatrical* or *experimental* policy; `PresentationClock`, which shows the
+  tick now reaching the ear (audio clock less reported latency and a manual
+  correction); a closed-form envelope model.
+- The Afterimage treatment (`src/view/afterimage/`, WebGL2): intended,
+  committed, sounding and remembered notes as one outward journey; plans that
+  are given up stall, fray and shed in proportion to the energy dropped; a
+  wave field in which interference fringes appear only where both performers
+  sound at once.
+- `Stage`: treatment switching (**V**, or the Picture tab), quality tiers with
+  automatic step-down, fallbacks with stated reasons (no WebGL2, software
+  WebGL, lost context), reduced motion, settings by address
+  (`?renderer ?quality ?visual ?motion ?avsync`).
+- Observatory **Picture** tab: controls, measured frame statistics, the
+  clocks, audio scheduling slack, a census of what is represented, the legend.
+- A demonstration encounter, `demos/afterimage.json` (`?demo=afterimage`, or
+  Session → Demonstration): an authored participant interrupts the ordinary
+  organism mid-answer. `npm run demo` regenerates it; `--survey` reports how
+  many seeds produce one (321 of 400).
+- `handshake.visual()`; `npm run shots` (pictures at logical times with the
+  scene's own account of them); `npm run perf`.
+- 28 unit tests (206 total) and 23 browser checks (143 total), including: no
+  knowledge of the future in the picture; seek and branch leave no remnant;
+  blind sessions draw nothing trace-derived; the picture cannot perturb the
+  simulation; survival of a lost WebGL context.
+
+**Changed**
+- The default open session now shows the counterpart's intentions (ADR 0015
+  supersedes part of ADR 0006). Blind sessions do not, and cannot be made to.
+- The simulation is pumped from a 25 ms timer as well as animation frames:
+  the picture cannot delay audio scheduling.
+- `capture()` returns the composed picture (both layers).
+- The 0.3 Canvas 2D picture is retained as *classic*: the fallback, and a
+  control.
+
+**Fixed**
+- Keylight: holding Shift now lights characters the keyboard produces with
+  Shift (`?`, `+`), not only explicit `Shift+` bindings. One model of keys,
+  characters and Shift serves dispatch, the overlay and
+  `handshake.commands()`; it states whether each answer was observed, reported
+  by the browser, or assumed. Also: IME composition and dead keys are not
+  commands; AltGr / Option is accepted where it produces a bound character; a
+  missed Shift key-up is recovered. ADR 0014, revision.
+
+**Not done**
+- An Afterimage rendering of Ghost Twin divergence. The Ghost comparison is
+  unchanged.
+- Any viewing of the picture in motion by a person; any measurement on a
+  phone, in Safari or Firefox, or on a display. See `docs/limitations.md`.
+
 ## 0.3.0 — 2026-12-19
 
 Simulation behaviour **1** (unchanged; fingerprint `3b79dfeb`, fixtures

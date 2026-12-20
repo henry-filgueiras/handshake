@@ -11,7 +11,7 @@ disturb, and both perceive.
 
 **<https://henry-filgueiras.github.io/handshake/>**
 
-[![The instrument, mid-session](docs/images/instrument.png)](https://henry-filgueiras.github.io/handshake/)
+[![The instrument, mid-session](docs/images/afterimage.jpg)](https://henry-filgueiras.github.io/handshake/)
 
 For a first session:
 
@@ -72,8 +72,10 @@ npm run dev            # http://localhost:5173  (also prints a LAN URL for a pho
 | `npm run dev` | run locally |
 | `npm run validate` | everything CI runs: type check, tests, fixtures, build, browser checks, audio check |
 | `npm run build` / `npm run preview` | production build in `dist/`, and serve it |
-| `npm run typecheck` · `npm test` | TypeScript · 120 unit and behavioural tests (Vitest, Node) |
-| `npm run test:browser` | 78 headless browser checks against the build, served under `/handshake/` |
+| `npm run typecheck` · `npm test` | TypeScript · 206 unit and behavioural tests (Vitest, Node) |
+| `npm run test:browser` | 143 headless browser checks against the build, served under `/handshake/` |
+| `npm run shots -- --out dir` · `npm run perf` | pictures of the demonstration at its marks, with what each contains · frame timing on this machine |
+| `npm run demo` | regenerate the demonstration recording (`-- --survey`: how often the encounter occurs across seeds) |
 | `npm run browser:install` | once: download the Chromium the browser tools drive |
 | `npm run verify -- file.json` | verify a recording; `--audit out.json` writes an audit export |
 | `npm run sim:identity` | this checkout's simulation identity and behaviour fingerprint |
@@ -83,6 +85,30 @@ npm run dev            # http://localhost:5173  (also prints a LAN URL for a pho
 | `npm run fixtures` | regenerate bundled recordings — only with a behaviour-version bump ([recordings.md](docs/recordings.md)) |
 
 `npm run test:browser`, `check:audio` and `snap` need `npm run build` first.
+
+### The picture
+
+Inside the ring is the future, the reeds are the present, beyond their tips is
+the past; everything moves outward. A note the organism intends is a hollow
+ring inside; once it is committed it is solid and tethered to its reed; then
+the reed sounds; then a mark drifts away for a minute. If you play across an
+answer and the organism gives way, what it had prepared stops where it was and
+comes apart — as much as there was of it.
+
+| prepared | its first note | interrupted | together |
+|---|---|---|---|
+| ![](docs/images/afterimage-1-prepared.jpg) | ![](docs/images/afterimage-2-first-note.jpg) | ![](docs/images/afterimage-3-interrupted.jpg) | ![](docs/images/afterimage-4-together.jpg) |
+
+Those four frames span 1.3 s of
+[a 45-second demonstration](https://henry-filgueiras.github.io/handshake/?demo=afterimage)
+(touch once to start it; touch a reed to take over). Only the participant in
+it is authored. The fringes in the last two frames are not drawn by anything:
+they are what two performers' waves do when they overlap.
+[docs/afterimage.md](docs/afterimage.md) has the whole vocabulary, how the
+picture is kept in time with the sound, and what was and was not measured.
+**V** switches to the earlier Canvas picture; the Observatory's *Picture* tab
+has the legend and the settings. In a blind session the picture shows actions
+only.
 
 ### The observatory
 

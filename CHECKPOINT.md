@@ -1,7 +1,7 @@
 # Checkpoint
 
-_Last updated 2026-12-19, after Ghost Twin and Keylight (0.3.0). Earlier state
-is in git history and CHANGELOG.md._
+_Last updated 2026-12-19, after Afterimage (0.4.0). Earlier state is in git
+history and CHANGELOG.md._
 
 ## Status
 
@@ -11,20 +11,21 @@ is in git history and CHANGELOG.md._
 - **Simulation behaviour is unchanged** (behaviour 1, fingerprint `3b79dfeb`,
   fixtures untouched). Ordinary sessions are still written as recording
   schema 2.
-- New in 0.3.0: **Ghost Twin** — interventions on the organism, independent
-  twins of a recording, divergence landmarks, the local decision
-  counterfactual, an audible and visual comparison in the Observatory (`G`),
-  comparison export; **Keylight** — one registry of keyboard commands behind
-  dispatch, an overlay (`?`) and `handshake.commands()`.
-  Read `docs/ghost-twin.md` first: it has the semantics, the results and the
-  limits.
-- 178 Vitest tests, 120 headless browser checks (against the production build
-  under `/handshake/`, and against the live site), audio check including the
-  Ghost modes: all passing locally and in CI.
-- **Still not done: any session with a human participant, and any
-  listening** — and so no Ghost comparison of a person's recording, which is
-  what the feature is for. Also untested: Safari, Firefox, a physical phone.
-  See `docs/limitations.md`.
+- New in 0.4.0: **Afterimage** — a WebGL2 picture in which radius is time
+  (future inside the ring, present on the reeds, past beyond), fed by a
+  presentation layer that knows only what had happened by the tick it draws;
+  a presentation clock that follows the sound to the ear; the classic picture
+  kept as fallback; an Observatory **Picture** tab with the legend and
+  measurements; a demonstration (`?demo=afterimage`); **Keylight** corrected
+  for characters reached with Shift. Read `docs/afterimage.md` first.
+- 0.3.0's Ghost Twin and Keylight are as they were (`docs/ghost-twin.md`).
+- 206 Vitest tests, 143 headless browser checks (against the production build
+  under `/handshake/`, with a GPU and with software WebGL as on CI), audio
+  check: all passing locally.
+- **Still not done: any session with a human participant, any listening, and
+  now any watching** — the picture has been judged from still frames only.
+  Also untested: Safari, Firefox, a physical phone, a headed browser on a
+  display. See `docs/limitations.md`.
 
 ## Launch
 
@@ -78,6 +79,14 @@ only then; do not make ordinary sessions schema 3.)
   context may read the counterpart (blind sessions).
 
 ## Next things worth doing, in order
+
+0. **Watch the demonstration with sound** (`…/handshake/?demo=afterimage`),
+   then play. Things only an eye can settle: whether the trail (half-life
+   0.42 s) smears or sings; whether the fringes are legible or busy; whether
+   the picture and the sound meet (Picture tab → *picture later by*); whether
+   seeing an answer coming spoils the encounter (if so, the default policy
+   should become `experimental` — one line in `DEFAULT_SETTINGS`). Then open
+   the Picture tab on a phone and in Safari and write down what it reports.
 
 1. **Play it, then open Ghost twin on your own session and listen.** This is
    now the first thing twice over: nobody has heard the instrument, and
@@ -137,6 +146,26 @@ only then; do not make ordinary sessions schema 3.)
   with the lanes inside it. It works in emulation; nobody has used it.
 - `specimens/` are not in `npm run verify:fixtures`; `tests/ghost.test.ts`
   replays them instead.
+
+## If you change the picture
+
+- A renderer reads the `Scene` and nothing else. Do not hand it the
+  controller, the counterpart or the log.
+- Anything derived from a trace must be dropped in `Scene.ingest` under the
+  `experimental` policy, not hidden at draw time. `tests/present.test.ts`
+  ("the experimental policy") and the blind browser check guard it.
+- A new fact needs the tick it became true. If a frame at *t* would differ
+  depending on events after *t*, the prefix test fails — that is the test
+  doing its job.
+- Visual variation comes from `vhash(ids…)`. Never `Math.random`, never a
+  simulation stream (tested).
+- If the audio envelopes change, change `src/present/envelope.ts` to match:
+  nothing checks that they agree.
+- A new mapping goes in three places: `display.ts`, the legend in
+  `src/observatory/picture.ts`, and the table in `docs/afterimage.md`. If it
+  corresponds to nothing, list it under embellishment.
+- Software WebGL makes the default picture *classic*; tests that need
+  Afterimage ask for it by address (`?renderer=afterimage&quality=low`).
 
 ## Context that is easy to lose
 

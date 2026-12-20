@@ -21,7 +21,19 @@
   first visitors on iOS will be the first test.
 - **The deployed site has been exercised only by automation** (the same
   headless checks as the local build, run against the live URL).
-- **Visual judgement is from still screenshots**, not motion.
+- **Visual judgement is from still screenshots**, not motion. This now
+  matters much more: Afterimage (0.4) is a picture *of* motion — things
+  travelling outward, trails, fringes that stand or drift — and nobody has
+  watched it. Trail length, fringe speed, fade times and overall brightness
+  were chosen from stills.
+- **Afterimage's performance was measured on one machine, headlessly** (Apple
+  M5 Pro, Chromium through Metal: `docs/afterimage.md` § Measured). Not
+  measured: a headed browser on a display, Safari, Firefox, any phone, heat or
+  battery over a long session. Its fallbacks (no WebGL2, software WebGL, a
+  lost context, reduced motion) were exercised by automation only.
+- **Whether the picture agrees with the sound at the ear is unverified.** The
+  design subtracts the latency the browser reports; nobody has looked and
+  listened at once, on wired or wireless output.
 
 - **Ghost Twin has been compared only on synthetic sessions.** No recording
   of a person has been put through it. Its sound was verified by measurement
@@ -57,6 +69,22 @@
   divergence describes two diverged histories; it apportions nothing.
 
 ## Known weaknesses
+
+- **An open session now shows what the counterpart is about to do.** The
+  theatrical picture draws its intentions and what it gives up (ADR 0015). A
+  participant who can see an answer coming is in a different experiment from
+  one who can only hear it. Anything meant as evidence about what people infer
+  must be run blind (which forces the actions-only picture) or with
+  `?visual=experimental`. Sessions from 0.4 and from 0.3 are not comparable
+  on this point unless that was done.
+- **The picture's glow is a model, not the sound.** Brightness follows
+  closed-form envelopes written to match the audio engine's; if the engine's
+  envelopes change, `src/present/envelope.ts` has to change with them, and
+  nothing checks that they agree.
+- **Keylight guesses the keyboard until it has seen it.** Which characters
+  need Shift is assumed (US layout) until observed or reported by the browser
+  (ADR 0014, revision). The guess affects only what Shift lights, never what a
+  key does.
 
 - **Strategy values barely differentiate against a participant who always
   answers.** Reward depends on how surprising the reply is relative to the

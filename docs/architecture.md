@@ -96,9 +96,24 @@ simulated.
 
 ## Presentation
 
-- **Renderer** — Canvas 2D with additive blending. Keeps only presentation
-  state derived from events. See the header of `src/view/renderer.ts` for what
-  each visual element means; each one corresponds to something causal.
+- **Scene** (`src/present/scene.ts`) — the only thing a picture reads: a
+  projection of the event log in which every fact carries the tick it became
+  true. A frame for tick *t* uses facts ≤ *t*. Built under a policy
+  (`theatrical` reads traces; `experimental` reads impulses and commands
+  only, and is forced while blind — ADR 0015).
+- **PresentationClock** (`src/present/clock.ts`) — which tick to show: the
+  audio clock less the reported output latency and a manual correction while
+  time runs; the simulation's tick exactly while it does not.
+- **Stage** (`src/view/stage.ts`) — owns the canvases, the settings, the
+  choice of treatment and quality, fallbacks, and frame statistics.
+- **Afterimage** (`src/view/afterimage/`) — `DisplayList` (pure: scene + tick
+  → typed arrays of primitives, testable in Node) and `AfterimageRenderer`
+  (WebGL2: wave field, instanced geometry, feedback trail, bloom, composite).
+  `docs/afterimage.md` has the vocabulary, the timing and the limits.
+- **Renderer** (`src/view/renderer.ts`) — the 0.3 Canvas 2D picture, kept as
+  the fallback and as a control: same events, no traces.
+- The simulation is pumped from a 25 ms timer as well as from animation
+  frames, so the picture can never starve audio scheduling.
 - **AudioEngine** — owns its `AudioContext` and every node. Two voices on the
   same just-intoned scale, one generated reverb, one limiter, a drone that
   follows substrate warmth. Accepts an `OfflineAudioContext` for level checks.

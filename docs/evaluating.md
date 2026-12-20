@@ -92,7 +92,8 @@ Times are seconds. `null` in a phrase is a rest.
 | `hear({last, image})` | Offline render: peak/RMS/crest, half-second envelope, spectral centroid, band shares, silence fraction; the spectrogram appears in the panel (`image: true` also returns it). |
 | `ensemble({seeds, condition, participant, seconds})` | A scripted participant across seeds, in the page, statistics only. Participants: `{kind:'turn-taker', phrases:[[…],…]}`, `{kind:'wanderer'}`, `{kind:'nobody'}`. |
 | `fixtures()` · `load(name, atSeconds)` | Bundled recordings. After `load`, `advance` follows the recording and `play`/`perturb` branch from it. |
-| `overlay(on)` · `capture({maxWidth})` | Toggle the overlay; PNG data URL of the canvas. |
+| `overlay(on)` · `capture({maxWidth})` | Toggle the overlay; PNG data URL of the picture as composed on screen (the WebGL layer and the 2D layer together), redrawn first. |
+| `visual()` | The picture as facts, not pixels: treatment and backend (the GPU the browser names), quality in use and any automatic changes, fallback reason, frame-interval statistics, the presentation clock against the simulation and audio clocks, reported latency and its quality, audio scheduling slack, and a **census** of what is represented at this tick — sounding, past, committed, intended, given up (with energy), considered, awaited, and each plan with its cause of ending. `tally` counts drawn primitives by meaning. In a blind session the policy is `experimental` and the trace-derived counts are structurally zero. Measurement only: it says nothing about whether the picture is good. |
 | `variants()` | The Ghost Twin counterpart variants and exactly what each holds still, keeps and entails. |
 | `ghost({variants, embed})` | Ghost Twin on the session so far: replays its inputs to each variant (default `['original', 'frozen-policy']`; ids or explicit switch objects) and returns the comparison recipe — twins, behavioural digests, landmarks, attribution, note matching, caveats. `embed: true` includes the recording. Sealed while blind. See `docs/ghost-twin.md`. |
 | `counterfactual({atSeconds, replace})` | Local decision counterfactual: the decision at or last before `atSeconds` (default: now) recomputed with the same candidates, frame and draw and `replace` swapped in (`'values-at-priors'` (default), `'uses-at-zero'`, `'habit-at-zero'`, `'without-answer'`). Sealed while blind. |
@@ -260,3 +261,22 @@ what a person could perceive.
   with every diagnostic view open gives identical reports). Evaluator input goes through the same queue
   as a pointer's and is recorded in the same recordings (export from the
   observatory's Session tab; `verify replay` still passes).
+
+## Looking at the picture
+
+- `handshake.load('afterimage', seconds)` opens the demonstration at a moment;
+  `handshake.marks()` names its moments; `capture()` returns what is on
+  screen there and `visual()` what that picture claims to contain. The two
+  can be compared: a frame with `census.abandoned: 5` should show five stalled
+  rings.
+- `npm run shots -- --out dir` does this for every mark (`--at 18.3,18.9` for
+  chosen seconds; `--visual experimental`, `--renderer classic`,
+  `--quality low`, `--motion reduced`, `--width 390 --height 844 --scale 3`),
+  writing `report.json` beside the pictures. Each picture is reached by
+  seeking one second early and advancing, so the trail holds what it would.
+- `npm run perf` measures frame timing here and prints which GPU did it.
+- Address parameters pin a treatment for one visit without storing it:
+  `?renderer=`, `?quality=`, `?visual=`, `?motion=`, `?avsync=<ms>`,
+  `?demo=afterimage`.
+- A still frame cannot show whether the motion is right. Say so in any
+  judgement made from one.
