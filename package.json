@@ -1,7 +1,7 @@
 {
   "name": "handshake",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "An experiment in first contact through shared consequences",
   "scripts": {
@@ -12,7 +12,10 @@
     "test": "vitest run",
     "test:browser": "node tools/browsercheck.mjs",
     "check:audio": "node tools/audiocheck.mjs",
-    "validate": "npm run typecheck && npm test && npm run build && npm run test:browser && npm run check:audio",
+    "verify": "tsx tools/verify.ts",
+    "verify:fixtures": "tsx tools/verify.ts fixtures/convention-change.json fixtures/interruption-and-repair.json fixtures/turn-taking.json",
+    "sim:identity": "tsx tools/verify.ts --identity",
+    "validate": "npm run typecheck && npm test && npm run verify:fixtures && npm run build && npm run test:browser && npm run check:audio",
     "browser:install": "playwright-core install chromium",
     "experiments": "tsx experiments/run.ts",
     "fixtures": "tsx experiments/makeFixtures.ts",

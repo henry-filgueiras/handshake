@@ -35,7 +35,7 @@ export interface SubstrateParams {
   warmthDiffusion: number;
 }
 
-export const DEFAULT_SUBSTRATE: SubstrateParams = {
+export const DEFAULT_SUBSTRATE: Readonly<SubstrateParams> = Object.freeze({
   siteCount: 21,
   coupling: 0.0144,
   restoring: 0.02,
@@ -46,7 +46,7 @@ export const DEFAULT_SUBSTRATE: SubstrateParams = {
   warmthHoldGain: 0.0015,
   warmthDecay: Math.pow(0.5, 1 / 2000),
   warmthDiffusion: 0.0004,
-};
+});
 
 export class Substrate {
   readonly params: SubstrateParams;

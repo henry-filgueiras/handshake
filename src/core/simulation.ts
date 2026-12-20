@@ -79,6 +79,14 @@ interface DueAction {
   id: number;
 }
 
+function freezeDeep<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) freezeDeep(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 export class Simulation {
   readonly config: SimConfig;
   readonly substrate: Substrate;
@@ -96,7 +104,9 @@ export class Simulation {
   private nextCommandId = 1;
 
   constructor(config: SimConfig) {
-    this.config = config;
+    // A private, frozen copy: several simulations may be built from one
+    // recording or one config object, and none may see another's changes.
+    this.config = freezeDeep(JSON.parse(JSON.stringify(config)) as SimConfig);
     this.substrate = new Substrate({ ...DEFAULT_SUBSTRATE, siteCount: config.siteCount });
     this.mapping = createMapping(config.mapping, config.siteCount);
     this.counterpart = createCounterpart(config.counterpart, config.siteCount, new Rng(config.seed).fork('counterpart'));

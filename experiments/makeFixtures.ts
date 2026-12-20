@@ -3,12 +3,18 @@
  * regression fixtures (their stored digests must keep reproducing), demo
  * sessions loadable from the observatory, and the script for the yoked control.
  *
- * Run after any intentional change to simulation behaviour: `npm run fixtures`.
+ * Run only after an intentional change to simulation behaviour, together with
+ * a bump of SIM_BEHAVIOUR_VERSION and a new entry in src/core/manifest.ts
+ * (which pins each fixture's digest, so a quiet regeneration fails the tests).
  */
 import { writeFileSync } from 'node:fs';
 import { recordingOf } from '../src/core/recording';
+import { identifyBuild } from '../tools/lib/build';
 import { config, runSession } from './harness';
 import { TurnTaker, type PhraseSpec } from './humans';
+
+// Fixtures state which build generated them.
+identifyBuild();
 
 const A: PhraseSpec = { reeds: [8, 10, 12], ioi: 30, energy: 0.5 };
 const B: PhraseSpec = { reeds: [14, 11, 11, 9], ioi: [22, 44, 22], energy: 0.55 };

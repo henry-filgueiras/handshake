@@ -44,6 +44,12 @@ jobs:
       - name: Unit, behavioural and fixture tests
         run: npm test
 
+      - name: Bundled recordings still reproduce (never regenerated here)
+        run: npm run verify:fixtures
+
+      - name: Simulation identity matches the manifest
+        run: npm run sim:identity
+
       - name: Production build
         run: npm run build
 

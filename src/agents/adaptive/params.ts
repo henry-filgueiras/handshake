@@ -210,3 +210,16 @@ export const ACCOMPANY = {
 } as const;
 
 export const STATE_TRACE_EVERY_TICKS = 25;
+
+/**
+ * `as const` is a promise to the compiler only. Freeze the tables for real:
+ * they are shared by every organism in the process, so one instance must not
+ * be able to retune another (and the parameter fingerprint in a recording
+ * must stay true for as long as the page lives).
+ */
+function freezeDeep(value: unknown): void {
+  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return;
+  Object.freeze(value);
+  for (const child of Object.values(value)) freezeDeep(child);
+}
+for (const table of [PERCEPTION, PHRASING, SIMILARITY, MEMORY, FRAMES, POLICY_PRIORS, POLICY, MOTOR, TIMING, INITIATIVE, ACCOMPANY]) freezeDeep(table);
