@@ -17,9 +17,13 @@ import { FRAMES, type FrameEvidence } from './params';
 export class FrameBeliefs {
   belief: FrameBelief = { ...FRAMES.prior };
 
+  /** `hold`: the `freezeFrames` intervention — evidence is traced but the belief does not move. */
+  constructor(private readonly hold = false) {}
+
   update(evidence: FrameEvidence): TraceFrame {
     const before = { ...this.belief };
     const likelihood = FRAMES.likelihood[evidence];
+    if (this.hold) return { kind: 'frame', evidence, likelihood: { ...likelihood }, before, after: { ...before }, held: true };
     const uniform = 1 / FRAME_NAMES.length;
     let total = 0;
     const next = { ...this.belief };

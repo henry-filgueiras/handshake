@@ -7,12 +7,19 @@
  */
 export class Rng {
   private state: number;
+  /**
+   * How many numbers this stream has produced. Purely diagnostic: two
+   * simulations given the same seed are using the same dice only for as long
+   * as their streams are at the same position (see docs/ghost-twin.md).
+   */
+  draws = 0;
 
   constructor(seed: number) {
     this.state = seed >>> 0;
   }
 
   next(): number {
+    this.draws++;
     this.state = (this.state + 0x6d2b79f5) >>> 0;
     let t = this.state;
     t = Math.imul(t ^ (t >>> 15), t | 1);

@@ -78,7 +78,8 @@ export interface TraceInterpret {
   candidates: { motifId: number; similarity: number }[];
   matchThreshold: number;
   context: ContextName;
-  motifId: number;
+  /** null only under the `freezeMotifs` intervention, when the phrase matched nothing and was not stored. */
+  motifId: number | null;
   created: boolean;
   evictedMotifId: number | null;
 }
@@ -89,6 +90,8 @@ export interface TraceFrame {
   likelihood: FrameBelief;
   before: FrameBelief;
   after: FrameBelief;
+  /** Present (true) only under the `freezeFrames` intervention: the evidence was not applied. */
+  held?: true;
 }
 
 export interface OptionTrace {
@@ -103,6 +106,14 @@ export interface OptionTrace {
   frameDiscount: number;
   utility: number;
   probability: number;
+  /**
+   * What the strategy's generator proposed (available options only): its own
+   * description and the sites of its notes. Recorded for every candidate, so
+   * that "what would it have played instead" has an answer in the trace.
+   * Timing and loudness are computed only for the chosen option (`plan`).
+   */
+  detail?: string;
+  sites?: number[];
 }
 
 export interface TraceDecision {
@@ -123,6 +134,12 @@ export interface TraceDecision {
   stamina: number;
   /** Initiative only: the hazard that fired. */
   hazard?: { perSecond: number; silenceSeconds: number; valueFactor: number };
+  /**
+   * How many numbers each random stream had produced when this decision
+   * began. Two simulations with one seed drew `frameDraw`, the proposals and
+   * `draw` from the same dice only if these positions agree.
+   */
+  rng?: Record<string, number>;
 }
 
 export interface TraceExpectation {

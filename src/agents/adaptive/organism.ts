@@ -27,6 +27,7 @@ import type {
   TraceRecord,
 } from '../trace';
 import { STRATEGY_NAMES } from '../trace';
+import { normaliseInterventions, type Interventions } from '../interventions';
 import {
   MOTOR_LEAD_TICKS,
   SelfMonitor,
@@ -98,11 +99,14 @@ const clamp = (x: number, lo: number, hi: number): number => Math.min(hi, Math.m
 export class AdaptiveOrganism implements Counterpart {
   readonly kind = 'adaptive' as const;
 
+  /** Mechanisms held at their starting state (agents/interventions.ts). Empty for the ordinary organism. */
+  readonly interventions: Readonly<Interventions>;
   private readonly perception: Perception;
   private readonly memory = new MotifMemory();
-  private readonly frames = new FrameBeliefs();
-  private readonly policy = new Policy();
+  private readonly frames: FrameBeliefs;
+  private readonly policy: Policy;
   private readonly monitor = new SelfMonitor();
+  private readonly perceptionRng: Rng;
   private readonly encodeRng: Rng;
   private readonly frameRng: Rng;
   private readonly policyRng: Rng;
@@ -133,15 +137,37 @@ export class AdaptiveOrganism implements Counterpart {
   constructor(
     private readonly siteCount: number,
     rng: Rng,
+    interventions?: Interventions,
   ) {
-    this.perception = new Perception(siteCount, rng.fork('perception'));
-    this.encodeRng = rng.fork('encode');
-    this.frameRng = rng.fork('frame');
-    this.policyRng = rng.fork('policy');
-    this.strategyRng = rng.fork('strategy');
-    this.motorRng = rng.fork('motor');
-    this.initiativeRng = rng.fork('initiative');
+    const held = (this.interventions = Object.freeze(normaliseInterventions(interventions) ?? {}));
+    this.frames = new FrameBeliefs(held.freezeFrames === true);
+    this.policy = new Policy({ values: held.freezePolicyValues === true, uses: held.freezeUseCounts === true });
+    // `redraw` re-seeds every stream but the one that makes the innate motifs
+    // (forking reads the parent's state without advancing it, so with no
+    // redraw these are exactly the streams they always were).
+    const dice = held.redraw ? rng.fork(`redraw:${held.redraw}`) : rng;
+    this.perception = new Perception(siteCount, (this.perceptionRng = dice.fork('perception')));
+    this.encodeRng = dice.fork('encode');
+    this.frameRng = dice.fork('frame');
+    this.policyRng = dice.fork('policy');
+    this.strategyRng = dice.fork('strategy');
+    this.motorRng = dice.fork('motor');
+    this.initiativeRng = dice.fork('initiative');
     this.seedInnateMotifs(rng.fork('innate'));
+    this.memory.readOnly = held.freezeMotifs === true;
+  }
+
+  /** How many numbers each random stream has produced so far (diagnostic; see TraceDecision.rng). */
+  private rngPositions(): Record<string, number> {
+    return {
+      perception: this.perceptionRng.draws,
+      encode: this.encodeRng.draws,
+      frame: this.frameRng.draws,
+      policy: this.policyRng.draws,
+      strategy: this.strategyRng.draws,
+      motor: this.motorRng.draws,
+      initiative: this.initiativeRng.draws,
+    };
   }
 
   /** Two short figures the organism is born with: its own voice, before it has heard anything. */
@@ -197,7 +223,7 @@ export class AdaptiveOrganism implements Counterpart {
 
   private onOtherOnset(site: number, energy: number, tick: Tick): void {
     this.lastEventTick = tick;
-    this.loudness += TIMING.loudnessLearningRate * (energy - this.loudness);
+    if (!this.interventions.freezeTiming) this.loudness += TIMING.loudnessLearningRate * (energy - this.loudness);
 
     // Did the other come in on top of the phrase whose reply I am waiting for?
     // (Notes I add while playing along are not a phrase of mine to be cut across.)
@@ -348,7 +374,7 @@ export class AdaptiveOrganism implements Counterpart {
     });
 
     const median = medianIoi(phrase.notes);
-    if (median !== null) {
+    if (median !== null && !this.interventions.freezeTiming) {
       this.beat = clamp(this.beat + TIMING.beatLearningRate * (median - this.beat), MOTOR.minBeat, MOTOR.maxBeat);
     }
     if (phrase.accompanied > 0 && phrase.accompanyHits === 0) {
@@ -368,7 +394,7 @@ export class AdaptiveOrganism implements Counterpart {
   private resolveReply(
     a: Awaiting,
     replyPhraseId: number,
-    replyMotifId: number,
+    replyMotifId: number | null,
     simToOwn: number | null,
     simToPrediction: number | null,
     tick: Tick,
@@ -377,23 +403,33 @@ export class AdaptiveOrganism implements Counterpart {
     let reward = replyReward(surprise);
     if (a.overlapped && a.actingFrame !== 'together') reward *= POLICY.overlapPenalty;
     const { before, after } = this.policy.learn(a.context, a.strategy, reward);
-    if (a.context === 'silence') this.callValue += INITIATIVE.callValueLearningRate * (reward - this.callValue);
+    if (a.context === 'silence' && !this.interventions.freezeCallValue) {
+      this.callValue += INITIATIVE.callValueLearningRate * (reward - this.callValue);
+    }
 
     const latency = (a.replyStart as Tick) - a.ownEndTick;
     let latencyZ: number | null = null;
     if (!a.overlapped && latency >= 0) {
       latencyZ = (latency - this.latencyMean) / Math.max(1, this.latencySd);
-      const err = latency - this.latencyMean;
-      this.latencyMean += TIMING.learningRate * err;
-      this.latencySd += TIMING.learningRate * (Math.abs(err) - this.latencySd);
-      this.latencySd = Math.max(15, this.latencySd);
+      if (!this.interventions.freezeTiming) {
+        const err = latency - this.latencyMean;
+        this.latencyMean += TIMING.learningRate * err;
+        this.latencySd += TIMING.learningRate * (Math.abs(err) - this.latencySd);
+        this.latencySd = Math.max(15, this.latencySd);
+      }
       this.traces.push(this.frames.update('reply'));
     }
     const related = Math.max(simToOwn ?? 0, simToPrediction ?? 0) >= SIMILARITY.relatedThreshold;
     this.traces.push(this.frames.update(related ? 'related' : 'unrelated'));
 
     const conventionNotes: string[] = [];
-    if (a.ownMotifId !== null && this.memory.get(a.ownMotifId) && this.memory.get(replyMotifId)) {
+    if (
+      !this.interventions.noConventions &&
+      a.ownMotifId !== null &&
+      replyMotifId !== null &&
+      this.memory.get(a.ownMotifId) &&
+      this.memory.get(replyMotifId)
+    ) {
       const c = this.memory.reinforceConvention('i-then-they', a.ownMotifId, replyMotifId, reward, tick);
       conventionNotes.push(`when I play #${c.cue} they play #${c.response} (strength ${c.strength.toFixed(2)})`);
     }
@@ -421,7 +457,7 @@ export class AdaptiveOrganism implements Counterpart {
   }
 
   private learnAnswer(a: Awaiting, reward: number, tick: Tick, notes: string[]): void {
-    if (a.cueMotifId === null || a.ownMotifId === null) return;
+    if (this.interventions.noConventions || a.cueMotifId === null || a.ownMotifId === null) return;
     if (!this.memory.get(a.cueMotifId) || !this.memory.get(a.ownMotifId)) return;
     const c = this.memory.reinforceConvention('they-then-i', a.cueMotifId, a.ownMotifId, reward, tick);
     notes.push(`answering #${c.cue} with #${c.response} is worth ${c.value.toFixed(2)}`);
@@ -431,7 +467,9 @@ export class AdaptiveOrganism implements Counterpart {
     const a = this.awaiting;
     if (!a || a.replyStart !== null || this.plan || this.open || tick <= a.windowClose) return;
     const { before, after } = this.policy.learn(a.context, a.strategy, 0);
-    if (a.context === 'silence') this.callValue += INITIATIVE.callValueLearningRate * (0 - this.callValue);
+    if (a.context === 'silence' && !this.interventions.freezeCallValue) {
+      this.callValue += INITIATIVE.callValueLearningRate * (0 - this.callValue);
+    }
     this.traces.push(this.frames.update('silence'));
     const conventionNotes: string[] = [];
     this.learnAnswer(a, 0, tick, conventionNotes);
@@ -463,6 +501,7 @@ export class AdaptiveOrganism implements Counterpart {
   }
 
   private decide(tick: Tick, context: ContextName, phrase: OpenPhrase | null, heardMotifId: number | null): void {
+    const rng = this.rngPositions();
     const { frame: actingFrame, draw: frameDraw } = this.frames.sample(this.frameRng);
     const heard = phrase ? phrase.notes : null;
     const proposals = proposeAll({
@@ -487,7 +526,7 @@ export class AdaptiveOrganism implements Counterpart {
       if (motorCost > this.stamina) {
         return { strategy, available: false, unavailableBecause: 'not enough stamina', motorCost };
       }
-      return { strategy, available: true, motorCost };
+      return { strategy, available: true, motorCost, detail: p.detail, sites: p.notes.map((n) => n.site) };
     });
     const discount = actingFrame === 'absent' ? FRAMES.absentDiscount : 0;
     const selection = this.policy.select(context, candidates, this.stamina, discount, this.policyRng);
@@ -512,6 +551,7 @@ export class AdaptiveOrganism implements Counterpart {
       detail: chosen.available ? chosen.detail : '',
       plan: plan.map((n) => ({ ...n })),
       stamina: this.stamina,
+      rng,
     });
     if (plan.length === 0 || !chosen.available) return;
 
@@ -632,7 +672,7 @@ export class AdaptiveOrganism implements Counterpart {
     a.ownEndTick = ownEnd;
     const window = clamp(this.latencyMean + TIMING.windowSd * this.latencySd, TIMING.minWindow, TIMING.maxWindow);
     a.windowClose = ownEnd + Math.round(window);
-    const convention = this.memory.predictReply(assimilation.motifId);
+    const convention = assimilation.motifId !== null ? this.memory.predictReply(assimilation.motifId) : undefined;
     let predictionSource: 'convention' | 'repeat-last' | 'none' = 'none';
     if (convention) {
       a.predictedMotifId = convention.response;
@@ -729,6 +769,8 @@ export class AdaptiveOrganism implements Counterpart {
       awaiting: this.awaiting ? { ...this.awaiting, ownShape: undefined } : null,
       accompanyOffset: ACCOMPANY.offsets[this.accompanyIndex % ACCOMPANY.offsets.length] as number,
       callValue: this.callValue,
+      interventions: { ...this.interventions },
+      rng: this.rngPositions(),
     };
   }
 }
@@ -751,4 +793,8 @@ export interface AdaptiveSnapshot {
   awaiting: unknown;
   accompanyOffset: number;
   callValue: number;
+  /** Mechanisms held at their starting state; `{}` for the ordinary organism. */
+  interventions: Interventions;
+  /** Position of each random stream (numbers drawn so far). */
+  rng: Record<string, number>;
 }

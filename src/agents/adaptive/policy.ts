@@ -20,6 +20,9 @@ export interface Candidate {
   unavailableBecause?: string;
   /** Stamina the plan would cost. */
   motorCost: number;
+  /** What this strategy's generator proposed, for the trace (available candidates only). */
+  detail?: string;
+  sites?: number[];
 }
 
 export interface Selection {
@@ -46,6 +49,12 @@ export class Policy {
     StrategyName,
     number
   >;
+
+  /**
+   * Interventions (agents/interventions.ts). Both default to off, in which
+   * case nothing below behaves differently from a policy without them.
+   */
+  constructor(private readonly hold: { values?: boolean; uses?: boolean } = {}) {}
 
   select(
     context: ContextName,
@@ -77,6 +86,7 @@ export class Policy {
         frameDiscount: discount,
         utility: q + exploreBonus - motorCost - habit - discount,
         probability: 0,
+        ...(cand.available && cand.detail !== undefined ? { detail: cand.detail, sites: cand.sites ?? [] } : {}),
       });
     }
     const live = options.filter((o) => o.available);
@@ -89,14 +99,14 @@ export class Policy {
     const chosen = (live[index] as OptionTrace).strategy;
     for (const s of STRATEGY_NAMES) this.habit[s] *= POLICY.habitDecay;
     this.habit[chosen] += 1;
-    this.uses[context][chosen] += 1;
+    if (!this.hold.uses) this.uses[context][chosen] += 1;
     return { options, chosen, draw };
   }
 
   /** Move a learned value toward an observed reward. `rest` has no outcome and is never learned. */
   learn(context: ContextName, strategy: StrategyName, reward: number): { before: number; after: number } {
     const before = this.q[context][strategy];
-    if (strategy === 'rest' || Number.isNaN(before)) return { before, after: before };
+    if (strategy === 'rest' || Number.isNaN(before) || this.hold.values) return { before, after: before };
     const after = before + POLICY.learningRate * (reward - before);
     this.q[context][strategy] = after;
     return { before, after };

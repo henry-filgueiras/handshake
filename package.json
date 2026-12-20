@@ -20,7 +20,9 @@
     "experiments": "tsx experiments/run.ts",
     "fixtures": "tsx experiments/makeFixtures.ts",
     "snap": "node tools/snap.mjs",
-    "signatures": "tsx experiments/signatures.ts"
+    "signatures": "tsx experiments/signatures.ts",
+    "ghost": "tsx tools/ghost.ts",
+    "ghost:experiments": "tsx experiments/ghost.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

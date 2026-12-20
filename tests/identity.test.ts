@@ -10,7 +10,7 @@ import { behaviourFingerprint } from '../src/core/fingerprint';
 import { buildIdentity, canonical, paramsFingerprint, SIM_BEHAVIOUR_VERSION, SIM_IDENTITY } from '../src/core/identity';
 import { SIM_MANIFEST } from '../src/core/manifest';
 import { assess } from '../src/core/provenance';
-import { behaviourDigest, LIMITS, parseRecording, recordingOf, RecordingError, RECORDING_VERSION, replay, type Recording } from '../src/core/recording';
+import { behaviourDigest, LIMITS, parseRecording, recordingOf, RecordingError, RECORDING_VERSION, replay, SUPPORTED_RECORDING_VERSIONS, type Recording } from '../src/core/recording';
 import { DEFAULT_SUBSTRATE } from '../src/core/substrate';
 import { config, runSession } from '../experiments/harness';
 import { TurnTaker } from '../experiments/humans';
@@ -127,7 +127,7 @@ describe('recording provenance', () => {
 
   it('unsupported recording schema is refused, not guessed at', () => {
     const r = fresh();
-    expect(code(() => roundTrip({ ...r, version: RECORDING_VERSION + 1 }))).toBe('unsupported-schema');
+    expect(code(() => roundTrip({ ...r, version: Math.max(...SUPPORTED_RECORDING_VERSIONS) + 1 }))).toBe('unsupported-schema');
     expect(code(() => roundTrip({ ...r, version: 0 }))).toBe('unsupported-schema');
     expect(code(() => roundTrip({ ...r, format: 'something-else' }))).toBe('not-a-recording');
     expect(code(() => parseRecording('not json {'))).toBe('not-json');

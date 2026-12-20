@@ -31,7 +31,8 @@ export interface Motif {
 }
 
 export interface Assimilation {
-  motifId: number;
+  /** The motif the phrase was recognised as or stored as; null only when the store is read-only and nothing matched. */
+  motifId: number | null;
   created: boolean;
   evictedMotifId: number | null;
   candidates: { motifId: number; similarity: number }[];
@@ -52,6 +53,11 @@ export class MotifMemory {
   motifs: Motif[] = [];
   conventions: Convention[] = [];
   private nextId = 1;
+  /**
+   * The `freezeMotifs` intervention: once set (after the innate motifs are
+   * seeded) `assimilate` only reads. Passive decay continues.
+   */
+  readOnly = false;
 
   get(id: number | null): Motif | undefined {
     return id === null ? undefined : this.motifs.find((m) => m.id === id);
@@ -80,6 +86,10 @@ export class MotifMemory {
   ): Assimilation {
     const candidates = this.candidates(shape);
     const best = candidates[0];
+    if (this.readOnly) {
+      const matched = best && best.similarity >= SIMILARITY.matchThreshold ? best.motifId : null;
+      return { motifId: matched, created: false, evictedMotifId: null, candidates };
+    }
     if (best && best.similarity >= SIMILARITY.matchThreshold) {
       const motif = this.get(best.motifId) as Motif;
       motif.strength += 1 - 0.5 * Math.min(1, motif.habituation);

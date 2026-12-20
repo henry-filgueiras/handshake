@@ -80,7 +80,7 @@ describe('motif memory', () => {
   it('keeps consolidated motifs across a long pause', () => {
     const m = new MotifMemory();
     const a = encodeShape(phrase([8, 10, 12], [30, 30]));
-    let id = 0;
+    let id: number | null = 0;
     for (let k = 0; k < 8; k++) id = m.assimilate(a, k * 500, 'other', 'other').motifId;
     const weak = m.assimilate(encodeShape(phrase([3, 1], [40])), 4000, 'other', 'other').motifId;
     m.decay(5 * 6000); // five minutes

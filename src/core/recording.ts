@@ -19,6 +19,7 @@
  * simulation and never part of the digest.
  */
 import type { CounterpartSpec } from '../agents/factory';
+import { hasInterventions, INTERVENTION_FLAGS, normaliseInterventions, type Interventions } from '../agents/interventions';
 import { MOTOR_LEAD_TICKS, type MotorCommand } from '../agents/types';
 import { buildIdentity, SIM_IDENTITY, type BuildIdentity, type SimIdentity } from './identity';
 import { MAPPING_NAMES, type MappingName } from './mapping';
@@ -31,9 +32,16 @@ export const RECORDING_FORMAT = 'handshake-recording';
  * The file schema. 1: config, inputs, end tick, digest, meta. 2: adds `sim`,
  * `build` and `annotations`. Schema 1 files remain readable; they simply do
  * not say what made them.
+ *
+ * 3 is schema 2 plus `config.counterpart.interventions` (an adaptive
+ * counterpart with mechanisms held; agents/interventions.ts). It is written
+ * *only* for such a counterpart, so that a build which does not know about
+ * interventions refuses the file instead of replaying it as the ordinary
+ * organism. Every ordinary session is still written as schema 2.
  */
 export const RECORDING_VERSION = 2;
-export const SUPPORTED_RECORDING_VERSIONS: readonly number[] = [1, 2];
+export const INTERVENTION_RECORDING_VERSION = 3;
+export const SUPPORTED_RECORDING_VERSIONS: readonly number[] = [1, 2, 3];
 export const AUDIT_FORMAT = 'handshake-audit';
 
 /** Limits applied to imported files, so a malformed one cannot hang or exhaust the page. */
@@ -99,7 +107,7 @@ export function behaviourDigest(log: readonly SimEvent[]): string {
 export function recordingOf(sim: Simulation, meta: Recording['meta'] = {}, annotations?: Annotations): Recording {
   const recording: Recording = {
     format: RECORDING_FORMAT,
-    version: RECORDING_VERSION,
+    version: sim.config.counterpart.kind === 'adaptive' && hasInterventions(sim.config.counterpart.interventions) ? INTERVENTION_RECORDING_VERSION : RECORDING_VERSION,
     sim: { ...SIM_IDENTITY },
     build: { ...buildIdentity() },
     config: JSON.parse(JSON.stringify(sim.config)) as SimConfig,
@@ -143,12 +151,30 @@ const optionalString = (v: unknown, what: string, max = 2000): string | undefine
   return v;
 };
 
-function readCounterpart(v: unknown, siteCount: number): CounterpartSpec {
+/** Interventions are read strictly: an unknown switch would change what the recording means, so it is refused, not dropped. */
+function readInterventions(v: unknown, version: number): Interventions | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (version < INTERVENTION_RECORDING_VERSION) return invalid(`interventions need recording schema ${INTERVENTION_RECORDING_VERSION}`);
+  if (!isObject(v)) return invalid('config.counterpart.interventions is malformed');
+  for (const [key, value] of Object.entries(v)) {
+    if (key === 'redraw') {
+      if (!isInt(value, 1, 1_000_000)) return invalid('interventions.redraw must be a positive integer');
+    } else if (!(INTERVENTION_FLAGS as readonly string[]).includes(key)) {
+      return invalid(`unknown intervention "${key}": this build cannot reproduce that counterpart`);
+    } else if (value !== true) return invalid(`intervention "${key}" must be true when present`);
+  }
+  return normaliseInterventions(v as Interventions);
+}
+
+function readCounterpart(v: unknown, siteCount: number, version: number): CounterpartSpec {
   if (!isObject(v)) return invalid('config.counterpart is missing');
   switch (v.kind) {
+    case 'adaptive': {
+      const interventions = readInterventions(v.interventions, version);
+      return interventions ? { kind: 'adaptive', interventions } : { kind: 'adaptive' };
+    }
     case 'passive':
     case 'echo':
-    case 'adaptive':
       return { kind: v.kind };
     case 'yoked': {
       if (!Array.isArray(v.script) || v.script.length > LIMITS.maxScript) return invalid('a yoked counterpart needs a script');
@@ -165,12 +191,12 @@ function readCounterpart(v: unknown, siteCount: number): CounterpartSpec {
   }
 }
 
-function readConfig(v: unknown): SimConfig {
+function readConfig(v: unknown, version: number): SimConfig {
   if (!isObject(v)) return invalid('config is missing');
   if (!isInt(v.seed, 0, 0xffffffff)) return invalid('config.seed must be an unsigned 32-bit integer');
   if (!isInt(v.siteCount, LIMITS.minSites, LIMITS.maxSites)) return invalid(`config.siteCount must be an integer from ${LIMITS.minSites} to ${LIMITS.maxSites}`);
   if (!MAPPING_NAMES.includes(v.mapping as MappingName)) return invalid(`unknown frame mapping "${String(v.mapping)}"`);
-  return { seed: v.seed, siteCount: v.siteCount, mapping: v.mapping as MappingName, counterpart: readCounterpart(v.counterpart, v.siteCount) };
+  return { seed: v.seed, siteCount: v.siteCount, mapping: v.mapping as MappingName, counterpart: readCounterpart(v.counterpart, v.siteCount, version) };
 }
 
 function readInputs(v: unknown, siteCount: number, endTick: Tick): HumanInput[] {
@@ -244,13 +270,13 @@ export function parseRecording(json: string): Recording {
   if (!SUPPORTED_RECORDING_VERSIONS.includes(data.version as number)) {
     throw new RecordingError(
       'unsupported-schema',
-      `unsupported recording schema ${String(data.version)}: this build reads schema ${SUPPORTED_RECORDING_VERSIONS.join(' and ')}. ` +
+      `unsupported recording schema ${String(data.version)}: this build reads schema ${SUPPORTED_RECORDING_VERSIONS.join(', ')}. ` +
         (typeof data.version === 'number' && data.version > RECORDING_VERSION ? 'It was made by a newer build of Handshake.' : ''),
     );
   }
   if (!isInt(data.endTick, 0, LIMITS.maxEndTick)) invalid(`endTick must be an integer from 0 to ${LIMITS.maxEndTick}`);
   const endTick = data.endTick as Tick;
-  const config = readConfig(data.config);
+  const config = readConfig(data.config, data.version as number);
   if (typeof data.digest !== 'string' || !/^[0-9a-f]{8}$/.test(data.digest)) invalid('digest must be eight hexadecimal digits');
   const meta: Recording['meta'] = {};
   if (data.meta !== undefined) {
